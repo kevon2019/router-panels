@@ -872,11 +872,41 @@ start_service() {
 	openbox_apply_mark_rule
 
 	openbox_kernel_mem_env
+
+	# 本机内核（Linux 5.4 / 当前 nftables）不支持 sing-box auto_redirect 的
+	# nftables 地址集创建，启动即 FATAL。存在 auto-redirect-disabled 标记时，
+	# 生成只改 auto_redirect 与自流量 mark 的运行时兼容配置，强制纯 TUN 模式；
+	# 面板保存的 config.json 保持原样，避免与面板 deploy 互相覆盖。
+	RUN_CONF="$CONF"
+	if [ "$OPENBOX_KERNEL" = sing-box ] && [ -f "$DATA/auto-redirect-disabled" ] && command -v jq >/dev/null 2>&1; then
+		if jq -e '(.inbounds // []) | any(.type == "tun" and .auto_redirect == true)' "$CONF" >/dev/null 2>&1; then
+			_ob_rt="$DATA/config.runtime.json"
+			_ob_mark=$((SINGBOX_OUTPUT_MARK))
+			if jq --argjson mark "$_ob_mark" '
+				.route = (.route // {}) |
+				(if .route.default_mark == null then .route.default_mark = $mark else . end) |
+				.inbounds = (.inbounds | map(if .type == "tun" then .auto_redirect = false else . end))
+			' "$CONF" > "$_ob_rt.tmp" 2>/dev/null; then
+				mv -f "$_ob_rt.tmp" "$_ob_rt"
+				if "$BIN" check -c "$_ob_rt" >/dev/null 2>&1; then
+					RUN_CONF="$_ob_rt"
+					logger -t openbox "auto_redirect disabled at runtime (pure TUN compatibility mode)" 2>/dev/null
+				else
+					echo "openbox: runtime compat config check failed; using original" >&2
+					rm -f "$_ob_rt"
+				fi
+			else
+				echo "openbox: failed to generate runtime compat config; using original" >&2
+				rm -f "$_ob_rt.tmp"
+			fi
+		fi
+	fi
+
 	procd_open_instance openbox
 	if [ "$OPENBOX_KERNEL" = mihomo ]; then
 		procd_set_param command "$BIN" -d "$KERNEL_HOME" -f "$CONF"
 	else
-		procd_set_param command "$BIN" run -c "$CONF" -D "$DATA"
+		procd_set_param command "$BIN" run -c "$RUN_CONF" -D "$DATA"
 	fi
 	# 直连应答放行的开关文件(内核 tcp10 起):面板在入口白名单模式时建它,内核的 DNS 直连侧应答发出前按它决定写不写
 	# 入口放行集合(panel/server/system/direct-answer-bypass.mjs)

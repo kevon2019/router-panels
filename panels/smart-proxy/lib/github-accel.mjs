@@ -49,10 +49,9 @@ const SOURCE_DEFS = [
 
 const MIRROR_DEFS = [
   { id: 'gh-proxy.com', name: 'gh-proxy.com' },
-  { id: 'ghproxy.net', name: 'ghproxy.net' },
-  { id: 'gh.monlor.com', name: 'gh.monlor.com' },
+  { id: 'gh-proxy.org', name: 'gh-proxy.org' },
   { id: 'edgeone.gh-proxy.org', name: 'edgeone.gh-proxy.org' },
-  { id: 'ghproxy.monkeyray.net', name: 'ghproxy.monkeyray.net' },
+  { id: 'wget.la', name: 'wget.la' },
 ];
 
 let _refreshing = false;
@@ -299,7 +298,9 @@ async function testMirror(def) {
   const url = `https://${def.id}/https://raw.githubusercontent.com/521xueweihan/GitHub520/master/hosts`;
   const started = Date.now();
   try {
-    const args = ['-sS', '-L', '-k', '--max-time', '8', '-A', 'smart-proxy-github-accel/1.0', url];
+    // 与设备实际路径一致：经本机 OpenBox 混合入口测速，避免路由器本机直连被阻断时
+    // 把设备经代理可用的镜像误判为失败。
+    const args = ['-sS', '-L', '-k', '--max-time', '8', '-A', 'smart-proxy-github-accel/1.0', '-x', PROXY_URL, url];
     const { stdout } = await execFileAsync('curl', args, { timeout: 10000, maxBuffer: 4 * 1024 * 1024 });
     if (stdout && stdout.trim()) return { id: def.id, name: def.name, ok: true, ms: Date.now() - started, error: null };
     return { id: def.id, name: def.name, ok: false, ms: Date.now() - started, error: 'empty response' };

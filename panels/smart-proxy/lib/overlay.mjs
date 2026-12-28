@@ -1414,8 +1414,12 @@ export async function computeOverlay({ validate = false } = {}) {
       .filter((d) => !suffixes.some((s) => d === s || d.endsWith('.' + s)))
       .sort();
     const routeRulesGh = [];
-    if (exact.length) routeRulesGh.push({ invert: false, action: 'route', domain: exact, outbound: '直连' });
-    routeRulesGh.push({ invert: false, action: 'route', domain_suffix: suffixes, outbound: '直连' });
+    // 当前宽带直连 GitHub 网页、raw/objects、S3/Fastly 发布资源会被阻断或极不稳定；
+    // GitHub 专用兜底统一经 OpenBox 的 Github 代理组（可在面板的 Github 组切换代理/直连）。
+    // DNS 交由 dns-proxy（经“国外”组远程解析），避免把 github.com 固定到本机 DNS 看到的
+    // 国内 CDN IP；方案映射只用于 GitHub 专用路由的精确 S3/Fastly 域名列表。
+    if (exact.length) routeRulesGh.push({ invert: false, action: 'route', domain: exact, outbound: 'Github' });
+    routeRulesGh.push({ invert: false, action: 'route', domain_suffix: suffixes, outbound: 'Github' });
     const githubRouteIndex = (forcedCompiled?.routeRules?.length || 0)
       + deviceItemCompiled.routeRules.length + deviceGroupCompiled.routeRules.length;
     const githubDnsIndex = (forcedCompiled?.dnsRules?.length || 0)
@@ -1423,15 +1427,9 @@ export async function computeOverlay({ validate = false } = {}) {
     routeRules.splice(githubRouteIndex, 0, ...routeRulesGh);
     dnsRules.splice(
       githubDnsIndex, 0,
-      { invert: false, action: 'route', domain: Object.keys(domains).sort(), server: GITHUB_HOSTS_SERVER_TAG },
-      { invert: false, action: 'route', domain_suffix: suffixes, server: DNS_DIRECT },
+      { invert: false, action: 'route', domain: Object.keys(domains).sort(), server: 'dns-proxy' },
+      { invert: false, action: 'route', domain_suffix: suffixes, server: 'dns-proxy' },
     );
-    const predefined = {};
-    for (const [domain, ip] of Object.entries(domains)) predefined[domain] = Array.isArray(ip) ? ip : [ip];
-    if (Array.isArray(config.dns?.servers)) {
-      config.dns.servers.push({ type: 'hosts', tag: GITHUB_HOSTS_SERVER_TAG, predefined });
-    }
-    githubHostsForState = { domains, routeDomains: { suffixes, exact } };
   }
 
   try {

@@ -99,6 +99,10 @@ root/.dsh/attachments
 root/.dsh/sessions
 root/.dsh/logs
 root/.dsh/storages
+# 配置卷只保留配置与脚本：历史日志/DSH 升级缓存/审计样例不进 .bin（payload 与系统全量备份仍完整包含）
+root/boot-logs
+root/dsh-ws1/.dsh-upgrade
+root/dsh-ws1/istore-audit
 EOF
 # /usr/bin /usr/sbin 只收小程序（cloudflared 例外），iStore 大二进制不进 .bin
 find /rom/overlay/upper/usr/bin /rom/overlay/upper/usr/sbin -xdev -type f -size +1048576c 2>/dev/null \

@@ -44,7 +44,7 @@ config interface 'Wan10086'
 config member 'Wan10010_m1'
 	option interface 'Wan10010'
 	option metric '1'
-	option weight '47'
+	option weight '64'
 
 config member 'Wan10086_m1'
 	option interface 'Wan10086'

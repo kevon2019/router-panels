@@ -633,7 +633,7 @@ const PRECEDENCE_FALLBACK_LAYERS = [
   { key: 'global-force', label: '全局强制条目', description: '应用库中勾选“所有设备强制”的条目' },
   { key: 'device-item', label: '设备应用库例外', description: '可选：每台设备第三层' },
   { key: 'device-group', label: '设备应用库组例外', description: '可选：每台设备第二层' },
-  { key: 'github', label: 'GitHub 专用兜底', description: '全局直连加速（如启用）' },
+  { key: 'github', label: 'GitHub 专用兜底', description: 'GitHub 专用路由（经 Github 代理组，如启用）' },
   { key: 'device-base', label: '设备基础策略', description: '每台设备第一层' },
   { key: 'library-app', label: '应用库显式应用', description: '同层 priority 数值越小越先' },
   { key: 'library-ranking', label: '应用库组/聚合规则', description: '同层 priority 数值越小越先' },
@@ -678,7 +678,7 @@ function renderPrecedenceGuide() {
     <p class="hint">系统按 <strong>3 个主层</strong>生效，主层之间顺序固定；每个主层内部由面板自动按具体度 / 子顺序处理，不需要手工调整层间 priority。设备第二、三层例外都是可选，留空时不会生成规则。</p>
     <details class="precedence-details"><summary>查看系统自动子顺序（${layers.length} 个子步骤）</summary>
       <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:4px">${subChain}</div>
-      <p class="hint">覆盖层内：全局强制 &gt; 设备应用例外 &gt; 设备应用库组例外（后两者可选，应用例外优先于组例外）。基础层内：GitHub 专用兜底 &gt; 设备基础策略，所以显式设备例外可以覆盖 GitHub，而通用基础策略不会破坏 GitHub DNS 加速。应用库层内：显式应用 &gt; 应用库组 / 聚合规则 &gt; 自动归集。同一子层内 priority 数值越小越先；子层之间 priority 不改变顺序。</p>
+      <p class="hint">覆盖层内：全局强制 &gt; 设备应用例外 &gt; 设备应用库组例外（后两者可选，应用例外优先于组例外）。基础层内：GitHub 专用兜底 &gt; 设备基础策略，所以显式设备例外可以覆盖 GitHub，而通用基础策略不会破坏 GitHub 专用路由。应用库层内：显式应用 &gt; 应用库组 / 聚合规则 &gt; 自动归集。同一子层内 priority 数值越小越先；子层之间 priority 不改变顺序。</p>
     </details>
     <p class="hint">更前置的还有 OpenBox/防火墙层：局域网/私网直连、回环保护和 CN IPv4 直连旁路；这些不由本面板应用库规则覆盖。未添加设备或基础策略为“跟随应用库”的设备按应用库规则分流。</p></div>`;
 }
@@ -2044,9 +2044,9 @@ function renderFallback() {
   const selectedName = results.find((r) => r.id === gh.selected)?.name || gh.selected || '—';
   const hostDomains = Object.entries(hosts?.domains || {}).sort((a, b) => a[0].localeCompare(b[0]));
 
-  let html = `<div class="card"><div class="between"><div><h2>GitHub 专用兜底</h2><p class="muted small">本页仅保留 GitHub 专用直连加速：所有终端访问 GitHub 域名后缀 / 下载资源域名时，按选中方案做 DNS/IP 直连加速。通用“总兜底”配置和应用已删除；未命中应用库/设备策略的流量直接按 OpenBox 原有规则处理。修改后需要点击“应用路由更改”写入 OpenBox（会重启内核约 5–10 秒）。</p></div><div class="row">${pending ? `<button class="btn primary" data-action="apply">应用路由更改</button>` : '<span class="badge ok">路由已同步</span>'}</div></div></div>`;
+  let html = `<div class="card"><div class="between"><div><h2>GitHub 专用兜底</h2><p class="muted small">本页仅保留 GitHub 专用兜底路由：所有终端访问 GitHub 域名后缀 / 下载资源域名时经 Github 代理组访问，DNS 由 OpenBox dns-proxy 远程解析（可在 OpenBox 面板的 Github 组切换代理/直连）。通用“总兜底”配置和应用已删除；未命中应用库/设备策略的流量直接按 OpenBox 原有规则处理。修改后需要点击“应用路由更改”写入 OpenBox（会重启内核约 5–10 秒）。</p></div><div class="row">${pending ? `<button class="btn primary" data-action="apply">应用路由更改</button>` : '<span class="badge ok">路由已同步</span>'}</div></div></div>`;
 
-  html += `<div class="card" id="github-fallback-card"><div class="between"><div><h2>GitHub 专用兜底（所有终端）</h2><p class="muted small">所有连接路由器的终端访问 <span class="mono">*.github.com</span> 及 GitHub 下载资源域名时，优先使用下面的方案做 DNS/IP 直连加速，不经过代理节点。方案切换后需应用路由；自动模式在测速后选择延迟最低的方案。</p></div><div class="row"><span class="badge ${gh.enabled ? 'ok' : 'warn'}">${gh.enabled ? '已启用' : '已停用'}</span><button class="btn small ${gh.enabled ? 'danger' : 'primary'}" data-action="fallback-toggle-github">${gh.enabled ? '停用 GitHub 兜底' : '启用 GitHub 兜底'}</button></div></div>`;
+  html += `<div class="card" id="github-fallback-card"><div class="between"><div><h2>GitHub 专用兜底（所有终端）</h2><p class="muted small">所有连接路由器的终端访问 <span class="mono">*.github.com</span> 及 GitHub 下载资源域名时，经 Github 代理组访问（可在 OpenBox 面板的 Github 组切换代理/直连），DNS 由 OpenBox dns-proxy 远程解析；下面的方案用于精确 S3/Fastly 域名列表与镜像参考。方案切换后需应用路由；自动模式在测速后选择延迟最低的方案。</p></div><div class="row"><span class="badge ${gh.enabled ? 'ok' : 'warn'}">${gh.enabled ? '已启用' : '已停用'}</span><button class="btn small ${gh.enabled ? 'danger' : 'primary'}" data-action="fallback-toggle-github">${gh.enabled ? '停用 GitHub 兜底' : '启用 GitHub 兜底'}</button></div></div>`;
   if (gh.lastError) html += `<div class="banner danger" style="margin-top:10px">测速错误：${esc(gh.lastError)}</div>`;
   html += `<div class="row" style="margin-top:12px">
     <button class="btn small ${gh.mode === 'auto' ? 'primary' : ''}" data-action="fallback-github-auto">自动（按延迟选择）</button>
@@ -2078,8 +2078,8 @@ function renderFallback() {
     html += `<p class="hint">五个方案：GitHub520、ittuann/GitHub-IP-hosts、adoyle-h/GitHub-IP-hosts、合并优选（每域名取最快 IP）、官方 DNS。延迟为关键 GitHub 域名/IP 的 TCP 443 测速平均值；覆盖为关键域名命中数。自动模式选择最快可用方案；手动点击“切换”固定该方案。${S.state?.pending ? '当前有路由改动待应用。' : ''}</p>`;
   }
   if (hosts) {
-    html += `<p class="hint">当前生效映射：来源 <strong>${esc(hosts.name || hosts.source || '—')}</strong>，更新于 ${esc(fmtTime(hosts.at))}，共 ${hostDomains.length} 个域名；用于 DNS 直连的 GitHub 后缀规则包含 <span class="mono">github.com / githubusercontent.com / githubassets.com / github.io / github.blog / githubapp.com / githubcopilot.com / ghcr.io</span> 等。GitHub 的 A 记录来自 hosts 方案，其余查询走 DNS 直连，不进入代理策略。</p>`;
-    html += `<details style="margin-top:10px"><summary>查看当前 DNS/IP 映射（${hostDomains.length} 个域名）</summary><div class="table-wrap" style="margin-top:10px;max-height:360px"><table><thead><tr><th>域名</th><th>IP</th></tr></thead><tbody>${hostDomains.map(([domain, ip]) => `<tr><td class="mono">${esc(domain)}</td><td class="mono">${esc(ip)}</td></tr>`).join('')}</tbody></table></div></details>`;
+    html += `<p class="hint">当前生效映射：来源 <strong>${esc(hosts.name || hosts.source || '—')}</strong>，更新于 ${esc(fmtTime(hosts.at))}，共 ${hostDomains.length} 个域名；GitHub 路由经 Github 代理组（可在 OpenBox 面板的 Github 组切换代理/直连），DNS 由 OpenBox dns-proxy 远程解析；该映射用于精确 S3/Fastly 路由域名列表与镜像参考，不再把 GitHub 域名强制解析到 hosts IP。</p>`;
+    html += `<details style="margin-top:10px"><summary>查看当前 GitHub IP 映射（精确 S3/Fastly 列表/镜像参考，${hostDomains.length} 个域名）</summary><div class="table-wrap" style="margin-top:10px;max-height:360px"><table><thead><tr><th>域名</th><th>IP</th></tr></thead><tbody>${hostDomains.map(([domain, ip]) => `<tr><td class="mono">${esc(domain)}</td><td class="mono">${esc(ip)}</td></tr>`).join('')}</tbody></table></div></details>`;
   }
   if (gh.sources?.length) {
     html += `<p class="hint">全网源：${gh.sources.map((s) => `${esc(s.name)}${s.fetch?.some((x) => x.proxy) ? '（经本机 OpenBox 代理获取）' : '（直连获取）'}`).join('；')}；每次刷新还会并行测速当前 ghproxy 下载镜像。透明 DNS/IP 加速无法改写 HTTPS 的 github.com 路径；下面 ghproxy 类镜像仅作为手动下载前缀参考。</p>`;

@@ -148,13 +148,19 @@ EOF
 
 	# ---- 数据分区（完整备份：含 Docker/OpenBox/所有 /mnt/data 数据） ----
 	if [ "$with_data" = "1" ]; then
-		local data_mb
+		local data_mb free_now need_mb
 		data_mb=$(du -sm /mnt/data 2>/dev/null | awk '{print $1}')
 		[ -n "$data_mb" ] || data_mb=0
-		if [ "$free" -lt $((data_mb + 2000)) ]; then
-			die "$target 可用空间 ${free}MB，含 /mnt/data (${data_mb}MB) 至少需要 $((data_mb + 2000))MB"
+		free_now=$(df -Pm "$target" 2>/dev/null | awk 'NR==2{print $4}')
+		[ -n "$free_now" ] || free_now=0
+		# 压缩后的数据快照按最保守的 1/3 估算，再加 2GB 余量。
+		# 旧逻辑要求与 /mnt/data 等量的空闲空间（还把本轮已写入的 partial 算进 data_mb），
+		# 在数据量增长后即使实际空间充足也会误报不足。
+		need_mb=$((data_mb / 3 + 2000))
+		if [ "$free_now" -lt "$need_mb" ]; then
+			die "$target 当前可用 ${free_now}MB，/mnt/data ${data_mb}MB，压缩备份至少预留 ${need_mb}MB"
 		fi
-		log "额外备份 /mnt/data（约 ${data_mb}MB，含 Docker/OpenBox 数据）..."
+		log "额外备份 /mnt/data（约 ${data_mb}MB，当前可用 ${free_now}MB，预留 ${need_mb}MB，含 Docker/OpenBox 数据）..."
 		EX2="$dir/.tar-exclude-data"
 		: > "$EX2"
 		printf './router-backup/*\n' >> "$EX2"

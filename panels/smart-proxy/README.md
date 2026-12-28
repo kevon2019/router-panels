@@ -8,6 +8,16 @@
 
 > 模式说明：Open-Box 面板的 profile 生成器会生成 TUN（`tun-in`，没有 7892），本面板现在同时支持 **redirect 和 TUN** 两种运行配置，并始终以当前 OpenBox 配置为基座叠加，保留面板的节点/订阅/配置变更和当前模式。2026-12-24 已新增独立守护 `/etc/init.d/redirect-firewall-guard`：7892 在监听时自动保留 `OPENBOX_REDIR` 跳转，7892 消失时自动撤掉跳转和 CN 旁路，因此 Open-Box 面板可以正常“应用 / 重启内核”、升级版本和内核，不会再因为跳转指向无人监听的 7892 而回 RST/断网。Open-Box 自动重启和自动更新仍保持关闭（避免无提示重建配置）；手动升级/应用后在本面板点“应用更改/修复漂移”即可把叠加规则合并到新配置中。
 
+## 2026-12-28 09:55 更新（GitHub 兜底改走 Github 代理组 + dns-proxy 远程 DNS，修复主站/raw/镜像）
+
+- **问题**：OpenBox 面板 profile 的 `autoRestart.enabled`（每日 04:00）和 `updates.openbox.auto`（每 7 天 06:00）实际仍为开启，04:00 重建 config 会清掉 smart-proxy 叠加层；同时当前宽带直连 GitHub 主站仓库页/releases/archive、raw/objects 与 S3/Fastly 发布资源被阻断或极不稳定，而 GitHub 专用兜底此前强制 `直连` 并把域名固定到本机 DNS 看到的国内 CDN IP（`ob-gh-accel`），导致“首页能开、仓库页/下载打不开”。
+- **修复**：
+  - OpenBox profile：`autoRestart.enabled=false`、`updates.openbox.auto=false`（`dns.filter.autoUpdate.enabled` 原已 false）；面板 API/DB 双重确认，重启面板后叠加层不再被每日清除。
+  - `lib/overlay.mjs`：GitHub 专用兜底路由（含精确 S3/Fastly 域名与 `GITHUB_DNS_SUFFIXES`）统一指向 `Github` 代理组；GitHub DNS 改走 `dns-proxy`（经“国外”组远程解析），不再插入 `ob-gh-accel` hosts DNS，避免把 github.com 固定到国内 CDN IP。可在 OpenBox 面板的 Github 组切换代理/直连。
+  - `lib/github-accel.mjs`：保留方案映射但仅用于精确 S3/Fastly 路由域名列表与镜像参考；镜像测速改为经本机 7891（等同设备路径）；参考镜像列表收敛为 `gh-proxy.com` / `gh-proxy.org` / `edgeone.gh-proxy.org` / `wget.la`，移除设备路径不稳定的 `ghproxy.net` / `gh.monlor.com` / `ghproxy.monkeyray.net`。
+- **实测（LAN 路径，经 127.0.0.1:7891）**：`github.com/router2019/router-panels` 200/221KB、releases 200、archive 200/887KB、raw 200/7.5KB、镜像 archive 200/887KB；DNS `github.com` 解析为 20.200.245.247、`raw.githubusercontent.com` 为 185.199.108.109.133；参考镜像 4/4 可用（gh-proxy.com / gh-proxy.org / edgeone.gh-proxy.org / wget.la）；GitHub 五方案全部有效，selected=merged。
+- **已知固件限制**：内核 5.4.213 的 nftables 缺少 set 后端/bitwise 等扩展，`inet openbox` entry-bypass 表安装失败（日志 `failed to install nft table inet openbox`），且 auto_redirect 曾因此崩溃。已用 `/opt/open-box/data/auto-redirect-disabled` + init 运行时兼容配置强制纯 TUN，核心稳定；GitHub 访问不依赖该 nft 表。不要为验证重启设备。
+
 ## 2026-12-28 01:34 更新（发现页当前活动连接 / 最近一周连接布局重做，增加显示条数）
 
 - 当前活动连接与最近一周连接两个卡片重做工具栏和表格：
@@ -320,7 +330,7 @@ API / 校验：
 1. **全局强制条目**：应用库中勾选“全局强制”的条目（`force_global=1`）
 2. **设备应用库例外**：每台设备第三层
 3. **设备应用库组例外**：每台设备第二层
-4. **GitHub 专用兜底**：全局直连加速（如启用）
+4. **GitHub 专用兜底**：GitHub 专用路由（经 Github 代理组，如启用）
 5. **设备基础策略**：每台设备第一层
 6. **应用库显式应用**：`kind=app`；同层 `priority` 数值越小越先
 7. **应用库组 / 聚合规则**：`kind=ranking`；同层 `priority` 数值越小越先
@@ -527,7 +537,7 @@ API / 校验：
 - **操作约束（重要）**：不要点 Open-Box 面板的“应用/部署”，也不要重启 `openbox-panel` 服务。2026-12-26 08:20 的一次面板服务重启曾把内核配置重建为面板基座并丢掉本面板的 36/31 条叠加；若发生，在本面板点“应用更改/修复漂移”即可重新叠加。Open-Box 面板的 `pendingRestart` 显示 `nodes_and_groups` 是叠加规则不在面板数据库模型中的预期现象，不是故障。
 - **已知残留**：① OpenBox 内核仍报 `failed to install nft table inet openbox`（内核缺 `CONFIG_NF_TABLES_SET`，面板入口旁路表无法安装）；② 用 veth/netns 模拟真实 LAN 客户端（关闭 veth offload、fake-IP 正常、TUN RX/TX 有包）时，百度直连 HTTP 200，但经 TUN 的 Google/OpenAI/Telegram HTTPS 在客户端侧仍未完成 TLS 握手；面板站点测速正常。真实局域网客户端的经 TUN 外网访问需要真机复测，或需要内核 nftables set 支持/改用兼容的数据面。
 - **发现页实时连接（2026-12-26）**：服务端每 5 秒采样 OpenBox `/api/controller/connections`，把 connection start、首次/最后采样、关闭时间、设备、域名、流量、链路/规则写入 `data.db` 的 `connection_sessions`（保留 168 小时/最近一周）。发现页顶部“实时连接”卡片展示当前活动连接；无活动连接时展示最近 10 条采样会话作为实时预览，完整的“最近 2 小时连接会话（含已结束）”合并到“最近 2 小时连接”卡片。2 小时/一周汇总增加“最近连接 / 最后活动 / 时长 / 当前连接”；各功能区域（实时连接、最近 2 小时、最近一周、未识别、设备与主要访问）各自带筛选框且表头可点击排序；不再有独立的“筛选与排序”卡片。前端实时连接与汇总均每 5 秒自动刷新。
-- **兜底策略页签（2026-12-26）**：新增“兜底策略”页签，把原来的“未命中应用库/设备策略的流量绕过所有代理直连”和新的“GitHub 专用兜底”放在同一页。GitHub 兜底对所有终端生效：对 `github.com` 后缀及 GitHub 下载资源域名使用选中的 DNS/IP 方案直连；2026-12-27 23:57 权级统一后，它位于设备应用库组例外之后、设备基础策略之前（全局强制和显式设备例外可覆盖，通用设备基础策略不可）。自动模式按关键域名 TCP 443 平均延迟选择，可在五个方案（GitHub520、ittuann/GitHub-IP-hosts、adoyle-h/GitHub-IP-hosts、合并优选、官方 DNS）之间手动切换。当前选中的是“合并优选”，86 个 GitHub 域名映射写入 OpenBox 的 `ob-gh-accel` hosts DNS 服务；GitHub 子域 DNS 走 `dns-direct`。同时保留 ghproxy 下载镜像的可用性参考，但透明路径只能做 DNS/IP 直连，不能改写 HTTPS URL。
+- **兜底策略页签（2026-12-26）**：新增“兜底策略”页签，把原来的“未命中应用库/设备策略的流量绕过所有代理直连”和新的“GitHub 专用兜底”放在同一页。GitHub 兜底对所有终端生效：对 `github.com` 后缀及 GitHub 下载资源域名使用选中的 DNS/IP 方案直连；2026-12-27 23:57 权级统一后，它位于设备应用库组例外之后、设备基础策略之前（全局强制和显式设备例外可覆盖，通用设备基础策略不可）。自动模式按关键域名 TCP 443 平均延迟选择，可在五个方案（GitHub520、ittuann/GitHub-IP-hosts、adoyle-h/GitHub-IP-hosts、合并优选、官方 DNS）之间手动切换。当前选中的是“合并优选”，86 个 GitHub 域名映射写入 OpenBox 的 `ob-gh-accel` hosts DNS 服务；GitHub 子域 DNS 走 `dns-direct`。同时保留 ghproxy 下载镜像的可用性参考，但透明路径只能做 DNS/IP 直连，不能改写 HTTPS URL。（2026-12-28 09:55 更新：GitHub 兜底已改为经 Github 代理组 + dns-proxy 远程解析，不再使用 `ob-gh-accel` hosts DNS；详见顶部 09:55 更新。）
 - 本次详细报告：`/root/dsh-ws1/OpenBox网络状态深查-TUN与mwan3冲突修复-20261226.md`。
 
 ## 已实现
@@ -671,9 +681,9 @@ API / 校验：
 - **重命名**：`PATCH /api/categories/<id>`（接受 name / icon / color / description / sort / parent_id，以及组默认目标 `target_mode` / `target_value` / `target_subscription` 和 `apply_to_items`；空名称、虚拟分组、把分组挂到虚拟分组下均拒绝）。名称变更不改变分组 ID，应用归属不变。
 - 分类名称 / 图标 / 排序 / 归属变更不参与路由叠加，不需要为了这些变更本身点击“应用更改”；**组默认目标变更或把应用改为跟随组默认**会改变路由目标，需要应用。删除分组只删除 categories 行，不删除应用条目。
 
-## GitHub 国内直连加速（2026-12-26；2026-12-28 起仅保留 GitHub 专用兜底）
+## GitHub 国内直连加速（2026-12-26；2026-12-28 仅保留 GitHub 专用兜底，09:55 起改走 Github 代理组 + dns-proxy）
 
-- **入口**：顶部页签 **“GitHub 兜底”**（`data-tab="fallback"`），接口 `GET /api/fallback`（仅返回 `github` 对象）。2026-12-28 起该页只保留 GitHub 专用直连加速、方案测速/切换、当前映射和下载镜像参考；通用“总兜底”已删除。
+- **入口**：顶部页签 **“GitHub 兜底”**（`data-tab="fallback"`），接口 `GET /api/fallback`（仅返回 `github` 对象）。2026-12-28 起该页只保留 GitHub 专用兜底路由、方案测速/切换、当前映射和下载镜像参考；通用“总兜底”已删除。2026-12-28 09:55 后 GitHub 路由经 Github 代理组，DNS 由 dns-proxy 远程解析；方案映射用于精确 S3/Fastly 域名列表与镜像参考。
 - **总兜底（已删除）**：`fallback_direct` 配置项、`POST /api/fallback/general`、UI 卡片/开关以及 `overlay.mjs` 的无条件直连插入逻辑均已移除；未命中应用库/设备策略的流量按 OpenBox 原有策略处理。页面修改仍需点“应用路由更改”或顶部“应用更改”（重启 OpenBox 内核约 5–10 秒）。
 - **GitHub 五方案**：
   1. GitHub520（HelloGitHub，`https://raw.hellogithub.com/hosts`，国内直连获取）；

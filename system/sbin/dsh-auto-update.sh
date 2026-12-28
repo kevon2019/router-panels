@@ -86,7 +86,7 @@ get_version_at() {
 
 query_latest() {
 	local reg json v
-	for reg in https://registry.npmjs.org https://registry.npmmirror.com; do
+	for reg in https://mirrors.cloud.tencent.com/npm https://registry.npmmirror.com https://registry.npmjs.org; do
 		json=$(curl -4 -fsSL --max-time 30 "$reg/@deepseek-ai/dsh/latest" 2>/dev/null) || continue
 		v=$(printf '%s' "$json" | "$NODE" "$HELPER" field version 2>/dev/null) || continue
 		if [ -n "$v" ]; then
@@ -100,7 +100,7 @@ query_latest() {
 
 get_engines() {
 	local reg meta
-	for reg in "$REGISTRY" https://registry.npmjs.org https://registry.npmmirror.com; do
+	for reg in "$REGISTRY" https://mirrors.cloud.tencent.com/npm https://registry.npmmirror.com https://registry.npmjs.org; do
 		meta=$(curl -4 -fsSL --max-time 30 "$reg/@deepseek-ai/dsh/$LATEST" 2>/dev/null) || continue
 		ENGINES=$(printf '%s' "$meta" | "$NODE" "$HELPER" field engines.node 2>/dev/null) || return 1
 		return 0
@@ -265,7 +265,7 @@ abort_before_stop() {
 
 install_stage() {
 	local reg rc
-	for reg in https://registry.npmmirror.com https://registry.npmjs.org; do
+	for reg in https://mirrors.cloud.tencent.com/npm https://registry.npmmirror.com https://registry.npmjs.org; do
 		rm -rf "$NEXT"
 		log "npm install @deepseek-ai/dsh@$LATEST from $reg"
 		timeout 1800 "$NODE" --max-old-space-size=384 --max-semi-space-size=16 \
