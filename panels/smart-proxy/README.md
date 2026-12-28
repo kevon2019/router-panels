@@ -15,7 +15,7 @@
   - OpenBox profile：`autoRestart.enabled=false`、`updates.openbox.auto=false`（`dns.filter.autoUpdate.enabled` 原已 false）；面板 API/DB 双重确认，重启面板后叠加层不再被每日清除。
   - `lib/overlay.mjs`：GitHub 专用兜底路由（含精确 S3/Fastly 域名与 `GITHUB_DNS_SUFFIXES`）统一指向 `Github` 代理组；GitHub DNS 改走 `dns-proxy`（经“国外”组远程解析），不再插入 `ob-gh-accel` hosts DNS，避免把 github.com 固定到国内 CDN IP。可在 OpenBox 面板的 Github 组切换代理/直连。
   - `lib/github-accel.mjs`：保留方案映射但仅用于精确 S3/Fastly 路由域名列表与镜像参考；镜像测速改为经本机 7891（等同设备路径）；参考镜像列表收敛为 `gh-proxy.com` / `gh-proxy.org` / `edgeone.gh-proxy.org` / `wget.la`，移除设备路径不稳定的 `ghproxy.net` / `gh.monlor.com` / `ghproxy.monkeyray.net`。
-- **实测（LAN 路径，经 127.0.0.1:7891）**：`github.com/router2019/router-panels` 200/221KB、releases 200、archive 200/887KB、raw 200/7.5KB、镜像 archive 200/887KB；DNS `github.com` 解析为 20.200.245.247、`raw.githubusercontent.com` 为 185.199.108.109.133；参考镜像 4/4 可用（gh-proxy.com / gh-proxy.org / edgeone.gh-proxy.org / wget.la）；GitHub 五方案全部有效，selected=merged。
+- **实测（LAN 路径，经 127.0.0.1:7891）**：`github.com/kevon2019/router-panels` 200/221KB、releases 200、archive 200/887KB、raw 200/7.5KB、镜像 archive 200/887KB；DNS `github.com` 解析为 20.200.245.247、`raw.githubusercontent.com` 为 185.199.108.109.133；参考镜像 4/4 可用（gh-proxy.com / gh-proxy.org / edgeone.gh-proxy.org / wget.la）；GitHub 五方案全部有效，selected=merged。
 - **已知固件限制**：内核 5.4.213 的 nftables 缺少 set 后端/bitwise 等扩展，`inet openbox` entry-bypass 表安装失败（日志 `failed to install nft table inet openbox`），且 auto_redirect 曾因此崩溃。已用 `/opt/open-box/data/auto-redirect-disabled` + init 运行时兼容配置强制纯 TUN，核心稳定；GitHub 访问不依赖该 nft 表。不要为验证重启设备。
 
 ## 2026-12-28 01:34 更新（发现页当前活动连接 / 最近一周连接布局重做，增加显示条数）
