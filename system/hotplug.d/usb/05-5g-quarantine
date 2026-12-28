@@ -1,0 +1,16 @@
+#!/bin/sh
+# 05c6:9063 VOS_5G 出现时默认解绑（保护同 hub 的 USB SSD）。
+# 5g-probe.sh 探测期间会创建 /var/run/5g-quarantine/probe，此时放行。
+[ "$ACTION" = "add" ] || exit 0
+case "$PRODUCT" in
+	5c6/9063/*|05c6/9063/*) ;;
+	*) exit 0 ;;
+esac
+[ -f /var/run/5g-quarantine/probe ] && exit 0
+[ -f /var/run/5g-quarantine/use-5g ] && exit 0
+
+dev=$(basename "$DEVPATH")
+[ -n "$dev" ] || exit 0
+echo "$dev" > /sys/bus/usb/drivers/usb/unbind 2>/dev/null
+logger -t 5g-quarantine "hotplug 隔离 $dev" 2>/dev/null
+exit 0

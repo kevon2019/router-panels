@@ -1,0 +1,13 @@
+#!/bin/sh /etc/rc.common
+# 恢复后健康核验（仅当恢复脚本写了 pending 时执行）
+START=99
+STOP=01
+
+start() {
+	[ -s /var/run/router-restore.pending ] || exit 0
+	/usr/sbin/router-restore-verify.sh
+}
+
+stop() {
+	:
+}

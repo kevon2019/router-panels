@@ -1,0 +1,91 @@
+# 开机第一阶段保留的核心服务（/etc/rc.d 里的 S* 链接）。
+# 只放 WiFi / WAN 拨号 / DNS / 防火墙 / 负载均衡 / 路由 / 时间 / 硬件看护 / 编排器本身。
+# 其余全部移出 rc.d，由 boot-orchestrator 在核心链路就绪后按 defer.list 逐个启动。
+
+# --- 内核 / 根文件系统 / 时间 / 熵 ---
+5g-quarantine
+load_cnss2
+sysfixtime
+urngd
+wifi_fw_mount
+boot-ftm
+boot
+qca-acfg
+system
+fstab
+qcawifi-config-cmd
+sysctl
+log
+rpcd
+openssl
+
+# --- WiFi（hostapd / wpa_supplicant / 驱动收尾）---
+qca-hostapd
+qca-wpa-supplicant
+qca-ssdk
+qca-nss-dp
+cnss_diag
+wifi_fw_done
+ftm
+5g-nosuspend
+
+# --- 网络 / PPPoE / DNS / 防火墙 / SSH ---
+network
+dnsmasq
+firewall
+dropbear
+cgroupfs-mount
+ap_modem
+wan_mac
+ob-dns-failopen
+# OPENBOX_REDIR jump 与 7892 监听状态保持一致；独立于 OpenBox 升级
+redirect-firewall-guard
+
+# --- 负载均衡（mwan3 + NSS 加速 + 延迟加权调度）---
+mwan3
+qca-nss-ecm
+wan-scheduler
+odhcpd
+
+# --- 基础系统守护 / 内存 / CPU / 硬件 ---
+01_skb_recycler
+cpufreq
+eqos
+turboacc
+zram
+ucitrack
+fancontrol
+thermal
+sysntpd
+led
+urandom_seed
+
+# --- rc.local / 开机计数 / 编排器 ---
+done
+bootcount
+boot-orchestrator
+
+# --- 一次性开机时序采样（核对完成后移除此行并 disable boot-trace）---
+boot-trace
+boot-verify
+dsh-net-guard
+dsh-resource-guard
+boot-enforce
+dsh-disruptive-guard
+router-restore
+router-restore-verify
+uhttpd
+dsh-daily-restart
+swapfile
+
+# --- NexaDesk 服务端（远程控制信令/STUN/中继 + 只读状态页）---
+nexa-signal
+nexa-signal-watchdog
+nexa-status
+nexa-status-collect
+nexa-ddns
+memory-guard
+
+# --- Trae AI 工作台（独立轻量 AI 面板，:7865）---
+# 该服务不在 defer.list，必须保留 S96 链接；否则 boot-enforce 会删除 rc.d/S96ai-panel。
+ai-panel

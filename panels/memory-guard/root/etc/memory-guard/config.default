@@ -1,0 +1,25 @@
+# Memory / boot-sequence / service watchdog guard.
+# Values are validated by the panel and by control.sh before being written.
+
+ENABLED=1
+
+# Low-memory levels (MB available). The privacy panel auto-update floor lives
+# in /etc/privacy-panel/config as AUTO_UPDATE_MEM_MIN and defaults to 300.
+SOFT_MB=300
+HARD_MB=180
+CRITICAL_MB=100
+SWAP_MIN_MB=80
+
+# Boot defer queue: pause below DEFER_MIN_MB; auto-resume at RESUME_MB.
+DEFER_MIN_MB=200
+RESUME_MB=300
+MAX_LOAD=6
+
+# Sampling / watchdog limits.
+SAMPLE_SEC=15
+WATCH_MAX_PER_HOUR=3
+WATCH_SERVICES="uhttpd dnsmasq dropbear privacy-panel v6-panel istore-health memory-guard"
+
+AUTO_RESUME=1
+AUTO_RECLAIM=1
+WATCHDOG=1

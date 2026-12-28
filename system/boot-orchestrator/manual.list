@@ -1,0 +1,10 @@
+# 由 boot-orchestrator 按固定阶段手动启动、不放进 rc.d 的服务。
+# 顺序在 /usr/sbin/boot-orchestrator.sh 的阶段 4-6 中写死。
+
+cloudflared
+x55proxy
+dsh-web
+openbox
+openbox-panel
+cron
+boot-watchdog

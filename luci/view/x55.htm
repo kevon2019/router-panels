@@ -1,0 +1,157 @@
+<%+header%>
+<%
+	local base = luci.dispatcher.build_url("admin", "network", "x55")
+%>
+<h2 name="content">5G 上网卡（Qualcomm X55 / TSM1101）</h2>
+
+<style>
+.x55grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin:10px 0}
+.x55card{background:#fafafa;border:1px solid #ddd;border-radius:6px;padding:8px 10px}
+.x55card b{display:block;font-size:12px;color:#666;font-weight:normal}
+.x55card span{font-size:15px}
+.x55btns{margin:10px 0}
+.x55btns button{margin:0 6px 6px 0;padding:5px 12px}
+.x55log{background:#111;color:#9f9;font:12px/1.5 monospace;padding:8px;height:180px;overflow:auto;white-space:pre-wrap;border-radius:5px}
+.x55at{width:100%;box-sizing:border-box;font-family:monospace}
+.x55sec{border:1px solid #e2e2e2;border-radius:6px;padding:10px 12px;margin:12px 0;background:#fff}
+.x55sec h3{margin:0 0 8px;font-size:15px}
+.x55pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;color:#fff}
+.x55ok{background:#2e7d32}.x55bad{background:#c62828}.x55warn{background:#ef6c00}
+</style>
+
+<div class="x55grid" id="x55cards">
+	<div class="x55card"><b>模组</b><span id="c_model">读取中…</span></div>
+	<div class="x55card"><b>SIM 卡</b><span id="c_sim">—</span></div>
+	<div class="x55card"><b>射频</b><span id="c_cfun">—</span></div>
+	<div class="x55card"><b>信号</b><span id="c_csq">—</span></div>
+	<div class="x55card"><b>注册状态</b><span id="c_reg">—</span></div>
+	<div class="x55card"><b>运营商</b><span id="c_op">—</span></div>
+	<div class="x55card"><b>IMEI</b><span id="c_imei">—</span></div>
+	<div class="x55card"><b>数据接口 / IP</b><span id="c_ip">—</span></div>
+	<div class="x55card"><b>固件</b><span id="c_fw" style="font-size:12px">—</span></div>
+</div>
+
+<div class="x55btns">
+	<button onclick="X55.load()">刷新</button>
+	<button onclick="X55.act('cfun','on=1')">开射频</button>
+	<button onclick="X55.act('cfun','on=0')">关射频</button>
+	<button onclick="X55.act('reset')">重启模组</button>
+	<button onclick="X55.act('caps')">能力探测</button>
+</div>
+
+<div class="x55sec">
+	<h3>无线上网（Wan5G 接口）</h3>
+	<div style="margin:4px 0 8px">
+		WAN：<span class="x55pill x55warn" id="w_state">未知</span>
+		&nbsp;设备：<span id="w_dev">—</span>
+		&nbsp;地址：<span id="w_ip">—</span>
+		&nbsp;SIM：<span id="w_sim">—</span>
+		&nbsp;注册：<span id="w_reg">—</span>
+	</div>
+	<div class="x55btns">
+		<button onclick="X55.wan('up')">拨号</button>
+		<button onclick="X55.wan('down')">断开</button>
+		<button onclick="X55.wan('redial')">重拨</button>
+		<button onclick="X55.wanStatus()">刷新接口状态</button>
+	</div>
+	<div style="margin:6px 0">APN：<input id="s_apn" size="22" placeholder="3gnet"/></div>
+	<div style="margin:6px 0">启用开机拨号：<input type="checkbox" id="s_enabled"/></div>
+	<div style="margin:6px 0">mwan3 权重：<input id="s_weight" size="4" value="1"/> <span style="color:#888">（1-10，越大分流越多）</span></div>
+	<button onclick="X55.save()">保存</button>
+</div>
+
+<div class="x55sec">
+	<h3>AT 控制台</h3>
+	<input class="x55at" id="at_cmd" placeholder="例如 AT+CSQ / AT+CGSN / AT+CFUN=1" onkeydown="if(event.key==='Enter')X55.at()"/>
+	<div style="margin:8px 0"><button onclick="X55.at()">发送</button> <button onclick="X55.smsList()">读短信</button></div>
+	<pre class="x55log" id="at_out">（输出）</pre>
+</div>
+
+<div class="x55sec">
+	<h3>运行日志</h3>
+	<pre class="x55log" id="x55_log">（日志）</pre>
+</div>
+
+<script type="text/javascript">//<![CDATA[
+var X55 = {
+	base: '<%=base%>',
+	req: function(path, data, cb){
+		var opt = {method: data ? 'POST' : 'GET', credentials: 'same-origin'};
+		if (data) {
+			opt.headers = {'Content-Type': 'application/x-www-form-urlencoded'};
+			opt.body = data;
+		}
+		fetch(this.base + '/' + path, opt).then(function(r){return r.text();}).then(function(t){
+			if (cb) cb(t);
+		}).catch(function(e){ if (cb) cb('ERR ' + e); });
+	},
+	load: function(fresh){
+		this.req('status' + (fresh ? '?fresh=1' : ''), null, function(t){
+			var d; try { d = JSON.parse(t); } catch(e) { d = {}; }
+			var set = function(id, v){ var e=document.getElementById(id); if(e) e.textContent = (v===''||v===undefined||v===null)?'—':v; };
+			set('c_model', d.model);
+			set('c_sim', d.sim === 'ready' ? '正常' : (d.sim === 'absent' ? '未插卡' : (d.sim === 'locked' ? '需要 PIN' : d.sim)));
+			set('c_cfun', d.radio_on === true ? '开启' : (d.radio_on === false ? '关闭' : (d.cfun || '')));
+			set('c_csq', d.rssi_dbm ? (d.rssi_dbm + ' dBm (' + d.rssi + ')') : ('CSQ ' + (d.rssi || '—')));
+			set('c_reg', d.reg_state || d.creg);
+			set('c_op', d.operator);
+			set('c_imei', d.imei);
+			set('c_ip', d.data_iface ? (d.data_iface + ' / ' + (d.ppp0_ip || d.usb0_ip || '无 IP')) : '未连接');
+			set('c_fw', d.firmware);
+			if (d.error) { document.getElementById('at_out').textContent = d.error; }
+			X55.req('log', null, function(l){ document.getElementById('x55_log').textContent = l; });
+			X55.wanStatus();
+		});
+	},
+	wanStatus: function(){
+		this.req('wanstatus', null, function(t){
+			var d; try { d = JSON.parse(t); } catch(e) { d = {}; }
+			var set = function(id, v){ var e=document.getElementById(id); if(e) e.textContent = (v===''||v===undefined||v===null)?'—':v; };
+			var p = document.getElementById('w_state');
+			if (p) {
+				p.className = 'x55pill ' + (d.wan_up ? 'x55ok' : 'x55bad');
+				p.textContent = d.wan_up ? '已连接' : '未连接';
+			}
+			set('w_dev', d.device);
+			set('w_ip', d.ip);
+			set('w_sim', d.sim === 'ready' ? '正常' : (d.sim === 'absent' ? '未插卡' : d.sim));
+			set('w_reg', d.reg);
+		});
+	},
+	wan: function(action){
+		this.req('wan', 'action=' + action, function(t){
+			document.getElementById('at_out').textContent = t || '(无输出)';
+			setTimeout(function(){ X55.load(true); }, 1500);
+		});
+	},
+	act: function(path, data){
+		this.req(path, data || '', function(t){
+			document.getElementById('at_out').textContent = t;
+			setTimeout(function(){ X55.load(true); }, 1200);
+		});
+	},
+	at: function(){
+		var c = document.getElementById('at_cmd').value;
+		this.req('at', 'cmd=' + encodeURIComponent(c), function(t){
+			document.getElementById('at_out').textContent = t;
+		});
+	},
+	smsList: function(){ this.act('sms_list'); },
+	save: function(){
+		var apn = document.getElementById('s_apn').value;
+		var en = document.getElementById('s_enabled').checked ? '1' : '0';
+		var w = document.getElementById('s_weight').value || '1';
+		this.req('save', 'apn=' + encodeURIComponent(apn) + '&enabled=' + en + '&weight=' + w, function(t){
+			alert(t);
+		});
+	}
+};
+X55.load();
+//]]></script>
+
+<div class="x55sec">
+	<h3>模组管理面板（Compal VOS 5G / Qualcomm QCMAP）</h3>
+	<p>地址：<a href="https://192.168.225.1" target="_blank" rel="noopener">https://192.168.225.1</a>（首次登录信息请查阅模组标签或说明书；登录后请立即修改默认密码）</p>
+	<p style="color:#888">面板功能：APN 设置、频段锁定（Connection band）、WLAN、防火墙、IP 过滤、流量统计/限额、已连接设备、SIM PIN 解锁、固件升级、恢复出厂、账号配置。</p>
+</div>
+<%+footer%>

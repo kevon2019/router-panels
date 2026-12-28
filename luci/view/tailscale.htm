@@ -1,0 +1,28 @@
+<%+header%>
+<%
+	local fs = require "nixio.fs"
+	local host = luci.http.getenv("HTTP_HOST") or ""
+	local hostname = host:match("^%[([^%]]+)%]") or host:match("^([^:]+)") or host
+	local proto = (luci.http.getenv("HTTP_X_FORWARDED_PROTO") or ""):lower()
+	local https = (luci.http.getenv("HTTPS") or ""):lower()
+	local publicHost = (hostname == "luci.example.com" or hostname == "istore.example.com" or hostname == "tailscale.example.com")
+	local usePublic = publicHost or https == "on" or proto == "https"
+	local url = usePublic and "https://tailscale.example.com/" or "http://192.168.1.254:18444/"
+	local publicUrl = "https://tailscale.example.com/"
+	local lanUrl = "http://192.168.1.254:18444/"
+%>
+<h2 name="content">Tailscale 管理面板</h2>
+<div class="cbi-section">
+	<p>
+		外网入口：<a href="<%=publicUrl%>" target="_blank" rel="noopener"><%=publicUrl%></a>
+		　内网入口：<a href="<%=lanUrl%>" target="_blank" rel="noopener"><%=lanUrl%></a>
+	</p>
+	<p>该面板是外网访问/Tailscale 访问控制台：管理 CF 隧道映射、IPv6 外网入口、线路、防火墙与备份。已登录 LuCI 时自动复用当前会话进入，无需再次输入面板密码。</p>
+	<% if fs.access("/mnt/data/v6-access/panel/server.js") then %>
+		<iframe src="<%=url%>" title="Tailscale 管理面板"
+			style="width:100%;height:calc(100vh - 250px);min-height:640px;border:1px solid #ccc;border-radius:6px;background:#fff"></iframe>
+	<% else %>
+		<p>Tailscale 管理面板程序（/mnt/data/v6-access/panel/server.js）尚未安装。</p>
+	<% end %>
+</div>
+<%+footer%>

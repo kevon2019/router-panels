@@ -1,0 +1,349 @@
+#!/bin/sh
+# =============================================================================
+# LuCI rpcd 提供者：luci.router_backup
+# 方法：list / status / start_backup / verify / arm_restore / delete / last_restore
+# 后端复用已校验的 router-backup.sh / router-restore.sh / S01 服务。
+# =============================================================================
+ROOT=/mnt/data/router-backup
+STATUS=/var/run/router-backup.status
+JOBLOG=/root/boot-logs/router-backup-job.log
+RESTORE_LOG=/root/boot-logs/router-restore.log
+mkdir -p "$ROOT" /root/boot-logs 2>/dev/null
+
+free_mb() { df -Pm /mnt/data 2>/dev/null | awk 'NR==2{print $4}'; }
+latest_id() {
+	[ -s "$ROOT/LATEST" ] || return 1
+	basename "$(cat "$ROOT/LATEST" 2>/dev/null)"
+}
+
+do_list() {
+	local first=1 id path size mtime manifest overlay config data latest item
+	latest=$(latest_id 2>/dev/null)
+	printf '{"backups":['
+	for d in "$ROOT"/router-backup-*; do
+		[ -d "$d" ] || continue
+		id=$(basename "$d")
+		size=$(du -sm "$d" 2>/dev/null | awk '{print $1}')
+		[ -n "$size" ] || size=0
+		mtime=$(stat -c %Y "$d" 2>/dev/null)
+		[ -n "$mtime" ] || mtime=0
+		manifest=false; [ -f "$d/MANIFEST.sha256" ] && manifest=true
+		overlay=false;  [ -f "$d/overlay-upper.tar.gz" ] && overlay=true
+		config=false;   [ -f "$d/config.tar.gz" ] && config=true
+		data=false;     [ -f "$d/data.tar.gz" ] && data=true
+		item=$(jq -n --arg id "$id" --arg path "$d" --argjson size "$size" \
+			--argjson mtime "$mtime" --argjson manifest "$manifest" --argjson overlay "$overlay" \
+			--argjson config "$config" --argjson data "$data" \
+			'{id:$id,path:$path,size_mb:$size,mtime:$mtime,manifest:$manifest,overlay:$overlay,config:$config,data:$data}')
+		[ "$first" = "1" ] || printf ','
+		printf '%s' "$item"
+		first=0
+	done
+	printf '],"latest":"%s","root":"%s","free_mb":%s}\n' "${latest:-}" "$ROOT" "$(free_mb)"
+}
+
+do_status() {
+	local latest free tail
+	latest=$(latest_id 2>/dev/null)
+	free=$(free_mb); [ -n "$free" ] || free=0
+	tail=$(tail -6 "$JOBLOG" 2>/dev/null | tr '\n' ' ')
+	if [ -s "$STATUS" ] && jq -e . "$STATUS" >/dev/null 2>&1; then
+		jq --argjson free "$free" --arg latest "${latest:-}" --arg tail "$tail" \
+			'. + {free_mb:$free,latest:$latest,log_tail:$tail}' "$STATUS"
+	else
+		jq -n --argjson free "$free" --arg latest "${latest:-}" \
+			'{state:"idle",free_mb:$free,latest:$latest,log_tail:""}'
+	fi
+}
+
+job_running() {
+	[ -s "$STATUS" ] || return 1
+	[ "$(jq -r '.state // empty' "$STATUS" 2>/dev/null)" = "running" ]
+}
+
+do_start_backup() {
+	local input wd mode target
+	input=$(cat)
+	wd=$(printf '%s' "$input" | jq -r '.with_data // false' 2>/dev/null)
+	mode=$(printf '%s' "$input" | jq -r '.mode // empty' 2>/dev/null)
+	target=$(printf '%s' "$input" | jq -r '.target // empty' 2>/dev/null)
+	[ -n "$mode" ] || { [ "$wd" = "true" ] && mode=full || mode=system; }
+	case "$mode" in full|system|config) ;; *) mode=system ;; esac
+	[ -n "$target" ] || target="$ROOT"
+	case "$target" in
+		/mnt/*) ;;
+		*) target="$ROOT" ;;
+	esac
+	case "$target" in
+		*..*) target="$ROOT" ;;
+	esac
+	if job_running; then
+		echo '{"ok":false,"error":"another job is running"}'
+		return 0
+	fi
+	nohup /usr/sbin/router-backup-job.sh backup "$mode" "$target" >/dev/null 2>&1 &
+	echo "{\"ok\":true,\"started\":true,\"mode\":\"$mode\",\"target\":\"$target\"}"
+}
+
+valid_id() {
+	case "$1" in
+		router-backup-*) ;;
+		*) return 1 ;;
+	esac
+	case "$1" in
+		*/*|*..*) return 1 ;;
+	esac
+	return 0
+}
+
+do_verify() {
+	local input id
+	input=$(cat)
+	id=$(printf '%s' "$input" | jq -r '.id // empty' 2>/dev/null)
+	valid_id "$id" || { echo '{"ok":false,"error":"invalid id"}'; return 0; }
+	[ -d "$ROOT/$id" ] || { echo '{"ok":false,"error":"backup not found"}'; return 0; }
+	[ -f "$ROOT/$id/MANIFEST.sha256" ] || { echo '{"ok":false,"error":"incomplete backup (MANIFEST missing)"}'; return 0; }
+	if job_running; then
+		echo '{"ok":false,"error":"another job is running"}'
+		return 0
+	fi
+	nohup /usr/sbin/router-backup-job.sh verify "$id" >/dev/null 2>&1 &
+	echo '{"ok":true,"started":true}'
+}
+
+do_arm_restore() {
+	local input id reboot mode clean
+	input=$(cat)
+	id=$(printf '%s' "$input" | jq -r '.id // empty' 2>/dev/null)
+	reboot=$(printf '%s' "$input" | jq -r '.reboot // false' 2>/dev/null)
+	mode=$(printf '%s' "$input" | jq -r '.mode // "full"' 2>/dev/null)
+	clean=$(printf '%s' "$input" | jq -r '.clean // false' 2>/dev/null)
+	valid_id "$id" || { echo '{"ok":false,"error":"invalid id"}'; return 0; }
+	[ -d "$ROOT/$id" ] || { echo '{"ok":false,"error":"backup not found"}'; return 0; }
+	[ -f "$ROOT/$id/MANIFEST.sha256" ] || { echo '{"ok":false,"error":"incomplete backup (MANIFEST missing)"}'; return 0; }
+	case "$mode" in
+		full|system|config) ;;
+		*) echo '{"ok":false,"error":"invalid mode (full|system|config)"}'; return 0 ;;
+	esac
+	if [ "$mode" = "full" ] && [ ! -f "$ROOT/$id/data.tar.gz" ]; then
+		echo '{"ok":false,"error":"full restore requires data.tar.gz (Docker/OpenBox data)"}'
+		return 0
+	fi
+	if [ "$mode" = "system" ] && [ ! -f "$ROOT/$id/overlay-upper.tar.gz" ]; then
+		echo '{"ok":false,"error":"system restore requires overlay-upper.tar.gz"}'
+		return 0
+	fi
+	if [ "$mode" = "config" ] && [ ! -f "$ROOT/$id/config.tar.gz" ]; then
+		echo '{"ok":false,"error":"config restore requires config.tar.gz"}'
+		return 0
+	fi
+	[ "$clean" = "true" ] && clean=1 || clean=0
+	printf '%s\nmode=%s\nclean=%s\n' "$ROOT/$id" "$mode" "$clean" > "$ROOT/RESTORE.request"
+	chmod 600 "$ROOT/RESTORE.request" 2>/dev/null
+	if [ "$reboot" = "true" ]; then
+		nohup /bin/sh -c 'sleep 2; /sbin/reboot' >/dev/null 2>&1 &
+		echo "{\"ok\":true,\"reboot\":true,\"mode\":\"$mode\",\"clean\":$clean}"
+	else
+		echo "{\"ok\":true,\"reboot\":false,\"mode\":\"$mode\",\"clean\":$clean,\"message\":\"RESTORE.request written; will run on next boot\"}"
+	fi
+}
+
+do_delete() {
+	local input id latest new
+	input=$(cat)
+	id=$(printf '%s' "$input" | jq -r '.id // empty' 2>/dev/null)
+	valid_id "$id" || { echo '{"ok":false,"error":"invalid id"}'; return 0; }
+	[ -d "$ROOT/$id" ] || { echo '{"ok":false,"error":"backup not found"}'; return 0; }
+	latest=$(latest_id 2>/dev/null)
+	rm -rf "$ROOT/$id"
+	if [ "$latest" = "$id" ]; then
+		new=$(ls -1dt "$ROOT"/router-backup-* 2>/dev/null | head -1)
+		if [ -n "$new" ]; then
+			printf '%s\n' "$new" > "$ROOT/LATEST"
+		else
+			rm -f "$ROOT/LATEST"
+		fi
+	fi
+	echo '{"ok":true}'
+}
+
+BINROOT=/mnt/data/router-backup/bin
+BINSTATUS=/var/run/router-bin.status
+BINLOG=/root/boot-logs/router-bin.log
+BINPOSTLOG=/root/boot-logs/router-bin-postflash.log
+
+bin_running() {
+	[ -s "$BINSTATUS" ] && [ "$(jq -r '.state // empty' "$BINSTATUS" 2>/dev/null)" = "running" ]
+}
+bin_free_mb() { df -Pm /mnt/data 2>/dev/null | awk 'NR==2{print $4}'; }
+bin_latest() { [ -s "$BINROOT/LATEST" ] && basename "$(cat "$BINROOT/LATEST" 2>/dev/null)"; }
+valid_bin_id() {
+	case "$1" in router-bin-*) ;; *) return 1 ;; esac
+	case "$1" in */*|*..*) return 1 ;; esac
+	return 0
+}
+
+do_bin_list() {
+	local first=1 dir id bin size mtime sha payload verified item latest free
+	latest=$(bin_latest 2>/dev/null)
+	printf '{"bins":['
+	for dir in "$BINROOT"/*; do
+		[ -d "$dir" ] || continue
+		[ -f "$dir/manifest.json" ] || continue
+		id=$(basename "$dir")
+		bin=$(ls -1 "$dir"/*.bin 2>/dev/null | head -1)
+		[ -n "$bin" ] || continue
+		size=$(du -sm "$dir" 2>/dev/null | awk '{print $1}'); [ -n "$size" ] || size=0
+		mtime=$(stat -c %Y "$dir" 2>/dev/null); [ -n "$mtime" ] || mtime=0
+		sha=$(awk 'NR==1{print $1}' "$dir/SHA256SUMS" 2>/dev/null)
+		payload=false; if [ -f "$dir/payload.tar" ] || [ -f "$dir/payload.tar.gz" ]; then payload=true; fi
+		verified=false; [ -f "$dir/FLASH-VERIFIED" ] && verified=true
+		item=$(jq -n --arg id "$id" --arg bin "$(basename "$bin")" --arg sha "$sha" \
+			--argjson size "$size" --argjson mtime "$mtime" --argjson payload "$payload" --argjson verified "$verified" \
+			'{id:$id,bin:$bin,size_mb:$size,mtime:$mtime,sha256:$sha,payload:$payload,verified:$verified}')
+		[ "$first" = "1" ] || printf ','
+		printf '%s' "$item"
+		first=0
+	done
+	free=$(bin_free_mb); [ -n "$free" ] || free=0
+	printf '],"latest":"%s","free_mb":%s}\n' "${latest:-}" "$free"
+}
+
+do_bin_status() {
+	local step tail post free action
+	step=$(tail -1 /var/run/router-bin.flash.step 2>/dev/null)
+	action=$(jq -r '.action // empty' "$BINSTATUS" 2>/dev/null)
+	[ "$action" = "flash" ] || step=""
+	tail=$(tail -8 "$BINLOG" 2>/dev/null | tr '\n' ' ')
+	post=$(tail -5 "$BINPOSTLOG" 2>/dev/null | tr '\n' ' ')
+	free=$(bin_free_mb); [ -n "$free" ] || free=0
+	if [ -s "$BINSTATUS" ] && jq -e . "$BINSTATUS" >/dev/null 2>&1; then
+		jq --arg step "$step" --arg tail "$tail" --arg post "$post" --argjson free "$free" \
+			'. + {step:$step,log_tail:$tail,postflash_tail:$post,free_mb:$free}' "$BINSTATUS"
+	else
+		jq -n --argjson free "$free" --arg tail "$tail" --arg post "$post" \
+			'{state:"idle",free_mb:$free,log_tail:$tail,postflash_tail:$post}'
+	fi
+}
+
+do_bin_backup() {
+	local input np
+	input=$(cat)
+	np=$(printf '%s' "$input" | jq -r '.no_payload // false' 2>/dev/null)
+	if bin_running || job_running; then
+		echo '{"ok":false,"error":"another job is running"}'
+		return 0
+	fi
+	if [ "$np" = "true" ]; then
+		nohup /usr/sbin/router-bin-job.sh backup --no-payload >/dev/null 2>&1 &
+	else
+		nohup /usr/sbin/router-bin-job.sh backup >/dev/null 2>&1 &
+	fi
+	echo '{"ok":true,"started":true}'
+}
+
+do_bin_verify() {
+	local input id
+	input=$(cat)
+	id=$(printf '%s' "$input" | jq -r '.id // empty' 2>/dev/null)
+	valid_bin_id "$id" || { echo '{"ok":false,"error":"invalid id"}'; return 0; }
+	[ -d "$BINROOT/$id" ] || { echo '{"ok":false,"error":"bin not found"}'; return 0; }
+	if bin_running || job_running; then echo '{"ok":false,"error":"another job is running"}'; return 0; fi
+	nohup /usr/sbin/router-bin-job.sh verify "$id" >/dev/null 2>&1 &
+	echo '{"ok":true,"started":true}'
+}
+
+do_bin_flash() {
+	local input id confirm
+	input=$(cat)
+	id=$(printf '%s' "$input" | jq -r '.id // empty' 2>/dev/null)
+	confirm=$(printf '%s' "$input" | jq -r '.confirm // empty' 2>/dev/null)
+	valid_bin_id "$id" || { echo '{"ok":false,"error":"invalid id"}'; return 0; }
+	[ -d "$BINROOT/$id" ] || { echo '{"ok":false,"error":"bin not found"}'; return 0; }
+	[ "$confirm" = "FLASH" ] || { echo '{"ok":false,"error":"confirmation required"}'; return 0; }
+	if bin_running || job_running; then echo '{"ok":false,"error":"another job is running"}'; return 0; fi
+	nohup /usr/sbin/router-bin-job.sh flash "$id" >/dev/null 2>&1 &
+	echo '{"ok":true,"started":true}'
+}
+
+do_bin_rollback() {
+	local input confirm
+	input=$(cat)
+	confirm=$(printf '%s' "$input" | jq -r '.confirm // empty' 2>/dev/null)
+	[ "$confirm" = "ROLLBACK" ] || { echo '{"ok":false,"error":"confirmation required"}'; return 0; }
+	if bin_running || job_running; then echo '{"ok":false,"error":"another job is running"}'; return 0; fi
+	nohup /usr/sbin/router-bin-job.sh rollback >/dev/null 2>&1 &
+	echo '{"ok":true,"started":true}'
+}
+
+do_bin_delete() {
+	local input id latest new
+	input=$(cat)
+	id=$(printf '%s' "$input" | jq -r '.id // empty' 2>/dev/null)
+	valid_bin_id "$id" || { echo '{"ok":false,"error":"invalid id"}'; return 0; }
+	[ -d "$BINROOT/$id" ] || { echo '{"ok":false,"error":"bin not found"}'; return 0; }
+	latest=$(bin_latest 2>/dev/null)
+	rm -rf "$BINROOT/$id"
+	if [ "$latest" = "$id" ]; then
+		new=$(ls -1dt "$BINROOT"/router-bin-* 2>/dev/null | head -1)
+		if [ -n "$new" ]; then printf '%s\n' "$new" > "$BINROOT/LATEST"; else rm -f "$BINROOT/LATEST"; fi
+	fi
+	echo '{"ok":true}'
+}
+
+do_bin_postflash_log() {
+	jq -n --arg log "$(tail -60 "$BINPOSTLOG" 2>/dev/null)" '{log:$log}'
+}
+
+do_last_restore() {
+	local tail
+	tail=$(tail -20 "$RESTORE_LOG" 2>/dev/null | tr '\n' ' ')
+	jq -n --arg log "$tail" '{log:$log}'
+}
+
+case "$1" in
+	list)
+		cat <<'EOF'
+{
+  "list": {},
+  "status": {},
+  "start_backup": { "mode": "string", "with_data": "boolean", "target": "string" },
+  "verify": { "id": "string" },
+  "arm_restore": { "id": "string", "reboot": "boolean", "mode": "string", "clean": "boolean" },
+  "delete": { "id": "string" },
+  "last_restore": {},
+  "bin_list": {},
+  "bin_status": {},
+  "bin_backup": { "no_payload": "boolean" },
+  "bin_verify": { "id": "string" },
+  "bin_flash": { "id": "string", "confirm": "string" },
+  "bin_rollback": { "confirm": "string" },
+  "bin_delete": { "id": "string" },
+  "bin_postflash_log": {}
+}
+EOF
+		;;
+	call)
+		case "$2" in
+			list) do_list ;;
+			status) do_status ;;
+			start_backup) do_start_backup ;;
+			verify) do_verify ;;
+			arm_restore) do_arm_restore ;;
+			delete) do_delete ;;
+			last_restore) do_last_restore ;;
+			bin_list) do_bin_list ;;
+			bin_status) do_bin_status ;;
+			bin_backup) do_bin_backup ;;
+			bin_verify) do_bin_verify ;;
+			bin_flash) do_bin_flash ;;
+			bin_rollback) do_bin_rollback ;;
+			bin_delete) do_bin_delete ;;
+			bin_postflash_log) do_bin_postflash_log ;;
+			*) echo '{"error":"method not found"}'; exit 1 ;;
+		esac
+		;;
+	*)
+		exit 1
+		;;
+esac

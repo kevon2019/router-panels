@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trae AI工作台</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="login-view" class="login-view">
+    <form id="login-form" class="login-card">
+      <div class="login-brand">Trae AI工作台</div>
+      <p class="login-sub">独立面板 · 请输入登录密码</p>
+      <label class="sr-only" for="login-password">登录密码</label>
+      <input id="login-password" type="password" autocomplete="current-password" placeholder="登录密码" required>
+      <button class="btn primary" type="submit">登录</button>
+      <div id="login-error" class="form-error" role="alert"></div>
+    </form>
+  </div>
+
+  <div id="app" class="app hidden">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-name">Trae AI工作台</div>
+        <div class="brand-sub">独立面板</div>
+      </div>
+      <nav class="nav" id="nav">
+        <button class="nav-item nav-new-task" data-action="new-task" type="button">＋ 新建任务</button>
+        <button class="nav-item active" data-view="chat" type="button">任务</button>
+        <button class="nav-item" data-view="plugins" type="button">插件市场</button>
+        <button class="nav-item" data-view="automations" type="button">自动化</button>
+        <button class="nav-item" data-view="templates" type="button">模板库</button>
+        <button class="nav-item" data-view="artifacts" type="button">我的产物</button>
+        <button class="nav-item" data-view="providers" type="button">模型供应商</button>
+      </nav>
+      <div class="session-panel" id="session-panel">
+        <div class="session-head">
+          <span>任务</span>
+          <button id="new-session-btn" class="link-btn" type="button">＋ 新建任务</button>
+        </div>
+        <div id="session-list" class="session-list"></div>
+      </div>
+      <div class="sidebar-footer">
+        <div class="panel-version" id="panel-version"></div>
+        <button id="logout-btn" class="link-btn" type="button">退出登录</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <section id="view-chat" class="view">
+        <header class="chat-header">
+          <div class="chat-title-wrap">
+            <button id="rename-session-btn" class="title-btn" title="重命名任务" type="button">
+              <span id="chat-title">未选择任务</span>
+            </button>
+          </div>
+        </header>
+        <div id="context-info" class="context-info"></div>
+        <div id="message-list" class="message-list"></div>
+        <form id="composer" class="composer">
+          <div class="chat-actions" id="chat-actions">
+            <select id="model-select" class="model-select" title="选择模型"></select>
+            <label class="checkbox-label"><input type="checkbox" id="tools-toggle"> 工具</label>
+            <button id="system-prompt-btn" class="btn small" type="button">系统提示</button>
+            <button id="clear-context-btn" class="btn small danger" type="button">清空上下文</button>
+          </div>
+          <textarea id="message-input" placeholder="输入消息，Enter 发送，Shift+Enter 换行" rows="1"></textarea>
+          <button id="send-btn" class="btn primary" type="submit">发送</button>
+        </form>
+      </section>
+
+      <section id="view-providers" class="view hidden">
+        <header class="page-header">
+          <h1>模型供应商</h1>
+          <button id="add-provider-btn" class="btn primary" type="button">添加提供商</button>
+        </header>
+        <div class="plugin-section">
+          <h2>Token Plan 订阅</h2>
+          <p class="card-sub">官方 Token Plan 使用 API Key（不是 OAuth 登录态）：先登录官方控制台创建/复制 API Key，再点“使用预设”填写。面板不会抓取官方登录 Cookie。个人消费订阅（如 Trae 个人订阅）没有通用 API 时不能作为模型供应商。</p>
+          <div id="provider-presets" class="card-list"></div>
+        </div>
+        <div class="plugin-section">
+          <h2>Trae 官方订阅</h2>
+          <p class="card-sub">Trae 个人/团队订阅不提供通用模型 API；在 Trae 官方网页登录只是网页登录，不能转换成面板的模型清单或 API，因此这里无法获取/调用个人订阅模型。官方订阅请在 Trae 官方客户端/网页使用；企业旗舰版官方 API 请通过下方“添加提供商”手动添加官方地址和 API Key，再点表单里的“获取模型”。</p>
+          <a id="trae-official-link" class="btn small" href="https://work.trae.cn/" target="_blank" rel="noopener noreferrer">打开 Trae 官方（登录/订阅）</a>
+        </div>
+        <div id="provider-form-wrap" class="form-card hidden">
+          <h2 id="provider-form-title">添加提供商</h2>
+          <p id="provider-preset-note" class="card-sub hidden"></p>
+          <form id="provider-form" class="form-grid">
+            <input type="hidden" id="provider-id">
+            <label>名称<input id="provider-name" type="text" required></label>
+            <label>API 地址<input id="provider-base-url" type="text" placeholder="https://example.com/v1" required></label>
+            <label>API Key<input id="provider-api-key" type="password" autocomplete="off"></label>
+            <label>模型（每行一个）<textarea id="provider-models" rows="4"></textarea></label>
+            <label>上下文窗口 (tokens)<input id="provider-context" type="number" min="1000" value="128000"></label>
+            <label>最大输出 (tokens)<input id="provider-max-tokens" type="number" min="1" value="4096"></label>
+            <label class="span-2">自定义请求头（JSON，可选）<textarea id="provider-headers" rows="2" placeholder='{"X-Custom-Header":"value"}'></textarea></label>
+            <div class="form-actions span-2">
+              <button id="provider-save" class="btn primary" type="submit">保存</button>
+              <button id="provider-fetch-models" class="btn" type="button">获取模型</button>
+              <button id="provider-cancel" class="btn" type="button">取消</button>
+            </div>
+          </form>
+        </div>
+        <div id="provider-list" class="card-list"></div>
+      </section>
+
+      <section id="view-plugins" class="view hidden">
+        <header class="page-header">
+          <h1>插件市场</h1>
+          <button id="add-mcp-btn" class="btn primary" type="button">添加 MCP 服务器</button>
+        </header>
+        <div class="plugin-section">
+          <h2>本地插件市场</h2>
+          <p class="card-sub">聚合内置工具包和可安装的本地 MCP 示例；不镜像 Trae 官方插件市场。</p>
+          <div id="plugin-catalog" class="card-list"></div>
+        </div>
+        <div class="plugin-section">
+          <h2>已安装 / 内置工具</h2>
+          <div id="builtin-tools" class="card-list"></div>
+        </div>
+        <div class="plugin-section">
+          <h2>Trae Work 远程 MCP</h2>
+          <p class="card-sub">TRAE Work 网页版可作为 MCP 客户端连接本面板，使用只读路由器诊断工具。在 Trae 的“个人设置 → MCP → 添加 MCP Server”中填写下面的地址。</p>
+          <div class="card">
+            <div class="card-title">Streamable HTTP</div>
+            <div class="card-sub"><code id="mcp-http-url">https://trae.example.com/mcp</code></div>
+            <div class="card-sub">鉴权密钥：使用面板登录密码。</div>
+          </div>
+          <div class="card">
+            <div class="card-title">SSE（如果 Trae 要求 SSE）</div>
+            <div class="card-sub"><code id="mcp-sse-url">https://trae.example.com/mcp/sse</code></div>
+            <div class="card-sub">鉴权密钥：使用面板登录密码。</div>
+          </div>
+          <p class="card-sub">MCP 工具只读查看系统、网络、日志、进程和 procd 服务状态，不会修改、重启或断网。</p>
+        </div>
+        <div class="plugin-section">
+          <h2>MCP 插件</h2>
+          <p class="card-sub">MCP 服务器会在路由器上以面板权限作为独立进程运行，请只添加可信来源。</p>
+          <div id="mcp-form-wrap" class="form-card hidden">
+            <h2 id="mcp-form-title">添加 MCP 服务器</h2>
+            <form id="mcp-form" class="form-grid">
+              <input type="hidden" id="mcp-id">
+              <label>名称<input id="mcp-name" type="text" required></label>
+              <label>命令<input id="mcp-command" type="text" required placeholder="/path/to/server"></label>
+              <label class="span-2">参数（JSON 数组）<textarea id="mcp-args" rows="2">[]</textarea></label>
+              <label class="span-2">环境变量（JSON 对象）<textarea id="mcp-env" rows="2">{}</textarea></label>
+              <label>工作目录<input id="mcp-cwd" type="text"></label>
+              <label class="checkbox-label"><input id="mcp-enabled" type="checkbox" checked> 启用</label>
+              <div class="form-actions span-2">
+                <button id="mcp-save" class="btn primary" type="submit">保存</button>
+                <button id="mcp-cancel" class="btn" type="button">取消</button>
+              </div>
+            </form>
+          </div>
+          <div id="mcp-list" class="card-list"></div>
+        </div>
+      </section>
+
+      <section id="view-automations" class="view hidden">
+        <header class="page-header">
+          <h1>自动化</h1>
+          <button id="add-automation-btn" class="btn primary" type="button">添加自动化</button>
+        </header>
+        <p class="card-sub page-note">自动化是本地定时任务：每次运行都会创建一个任务，只能使用只读内置工具（网页检索、读取工作区、router_*）；不会修改文件或路由器配置，也不会被公网触发。</p>
+        <div id="automation-form-wrap" class="form-card hidden">
+          <h2 id="automation-form-title">添加自动化</h2>
+          <form id="automation-form" class="form-grid">
+            <input type="hidden" id="automation-id">
+            <label>名称<input id="automation-name" type="text" required></label>
+            <label>间隔（分钟，5-1440）<input id="automation-interval" type="number" min="5" max="1440" value="60" required></label>
+            <label class="span-2">任务提示词<textarea id="automation-prompt" rows="4" required placeholder="例如：检查路由器内存、WAN 状态和最近告警，用简洁中文报告。"></textarea></label>
+            <label>模型供应商<select id="automation-provider" required></select></label>
+            <label>模型<select id="automation-model" required></select></label>
+            <label class="checkbox-label"><input id="automation-enabled" type="checkbox" checked> 启用</label>
+            <div class="form-actions span-2">
+              <button id="automation-save" class="btn primary" type="submit">保存</button>
+              <button id="automation-cancel" class="btn" type="button">取消</button>
+            </div>
+          </form>
+        </div>
+        <div id="automation-list" class="card-list"></div>
+      </section>
+
+      <section id="view-templates" class="view hidden">
+        <header class="page-header">
+          <h1>模板库</h1>
+          <button id="add-template-btn" class="btn primary" type="button">添加模板</button>
+        </header>
+        <p class="card-sub page-note">模板保存可复用的系统提示词；点击“使用模板”会新建一个任务，并把提示词设为该任务的系统提示词。</p>
+        <div id="template-form-wrap" class="form-card hidden">
+          <h2 id="template-form-title">添加模板</h2>
+          <form id="template-form" class="form-grid">
+            <input type="hidden" id="template-id">
+            <label>名称<input id="template-name" type="text" required></label>
+            <label class="span-2">描述<input id="template-description" type="text"></label>
+            <label class="span-2">系统提示词<textarea id="template-prompt" rows="5" required placeholder="例如：你是一名严谨的路由器网络诊断助手……"></textarea></label>
+            <div class="form-actions span-2">
+              <button id="template-save" class="btn primary" type="submit">保存</button>
+              <button id="template-cancel" class="btn" type="button">取消</button>
+            </div>
+          </form>
+        </div>
+        <div id="template-list" class="card-list"></div>
+      </section>
+
+      <section id="view-artifacts" class="view hidden">
+        <header class="page-header">
+          <h1>我的产物</h1>
+          <button id="refresh-artifacts-btn" class="btn" type="button">刷新</button>
+        </header>
+        <p class="card-sub page-note">这里列出面板工作区 /mnt/data/ai-panel/workspace 中由文件工具生成的文件，可下载查看。</p>
+        <div id="artifact-list" class="card-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="modal-backdrop"></div>
+    <div class="modal-card">
+      <header class="modal-header">
+        <h2 id="modal-title"></h2>
+        <button id="modal-close" class="icon-btn" type="button" aria-label="关闭">×</button>
+      </header>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+  <script type="module" src="/app.js"></script>
+  <script type="module" src="/extras.js"></script>
+  <script type="module" src="/attachui.js"></script>
+  <script type="module" src="/approvui.js"></script>
+  <script type="module" src="/shotui.js"></script>
+  <script type="module" src="/composer.js"></script>
+  <script type="module" src="/sendui.js"></script>
+  <script type="module" src="/interject.js"></script>
+  <script type="module" src="/sessionui.js"></script>
+</body>
+</html>

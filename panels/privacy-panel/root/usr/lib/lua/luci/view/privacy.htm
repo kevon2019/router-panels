@@ -1,0 +1,16 @@
+<%+header%>
+<%
+	local standalone = "/privacy/"
+	local public = "https://privacy.example.com/"
+%>
+<h2 name="content">拦截控制面板</h2>
+<div class="cbi-section">
+	<p>
+		独立入口：<a href="<%=standalone%>" target="_blank" rel="noopener"><%=standalone%></a>
+		　公网入口：<a href="<%=public%>" target="_blank" rel="noopener">privacy.example.com</a>
+	</p>
+	<p>已登录 LuCI 时自动进入；独立打开时登录后 30 天内免登录。</p>
+	<iframe src="<%=standalone%>" title="拦截控制面板"
+		style="width:100%;height:calc(100vh - 250px);min-height:640px;border:1px solid #ccc;border-radius:6px;background:#07110f"></iframe>
+</div>
+<%+footer%>

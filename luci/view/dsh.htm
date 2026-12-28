@@ -1,0 +1,33 @@
+<%+header%>
+<%
+	local url = ""
+	local f = io.popen("sed -n 's/^dsh web: \\(http[^ ]*token=[^ ]*\\).*/\\1/p' /mnt/apps/dsh/log/web-$(date +%Y%m%d).log 2>/dev/null | tail -1")
+	if f then url = f:read("*l") or ""; f:close() end
+	if url == "" then
+		local g = io.open("/var/run/dsh-web.url", "r")
+		if g then url = g:read("*l") or ""; g:close() end
+	end
+
+	-- 通过公网 LuCI 域名打开本页时，iframe / 链接必须指向公网 DSH 域名，
+	-- 否则内网地址 192.168.1.254 在外部网络不可达。
+	local host = luci.http.getenv("HTTP_HOST") or ""
+	if host == "luci.example.com" or host:match("^luci%.example%.com:") then
+		local token = url:match("token=([^&]+)")
+		if token then
+			url = "https://dsh-tp.example.com/?token=" .. token
+		end
+	end
+%>
+<h2 name="content">DeepSeek Harness</h2>
+<% if url == "" then %>
+	<div class="cbi-section">
+		<p>DSH Web 尚未就绪（服务启动约需 1~2 分钟）。</p>
+		<p>可在 SSH 中执行 <code>/etc/init.d/dsh-web restart</code> 后刷新本页。</p>
+	</div>
+<% else %>
+	<div class="cbi-section">
+		<p>本机入口：<a href="<%=url%>" target="_blank" rel="noopener"><%=url%></a></p>
+		<iframe src="<%=url%>" style="width:100%;height:calc(100vh - 190px);min-height:600px;border:1px solid #ccc;border-radius:4px;background:#fff"></iframe>
+	</div>
+<% end %>
+<%+footer%>

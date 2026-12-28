@@ -1,0 +1,17 @@
+#!/bin/sh /etc/rc.common
+# Optional second dnsmasq instance serving the cautious video profile.
+# It is used only for clients selected by the auto-video detector.
+
+USE_PROCD=1
+START=96
+STOP=11
+
+start_service() {
+	[ -f /etc/privacy-panel/video-dnsmasq.conf ] || return 0
+	procd_open_instance
+	procd_set_param command /usr/sbin/dnsmasq \
+		-C /etc/privacy-panel/video-dnsmasq.conf \
+		-k -x /var/run/privacy-panel-video-dnsmasq.pid
+	procd_set_param respawn 3600 5 5
+	procd_close_instance
+}

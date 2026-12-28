@@ -1,0 +1,6 @@
+#!/bin/sh
+# 5G 模块(CDC-ECM) 出现时自动启用 Wan5G
+[ "$INTERFACE" = "usb0" ] || exit 0
+[ "$ACTION" = "add" ] || exit 0
+logger -t wan5g "usb0 出现，拉起 Wan5G"
+( sleep 3; ifup Wan5G ) >/dev/null 2>&1 &

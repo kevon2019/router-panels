@@ -1,0 +1,11 @@
+# Put your custom commands here that should be executed once
+# the system init finished. By default this file does nothing.
+
+# Open-Box 的 REDIRECT 规则与 DNS 接管统一由 /usr/bin/ob-boot-guard.sh
+# 在开机编排第 4 步执行（校验配置→启动内核→建规则→接管→失败回退）。
+# 这里不再 sleep 20 并发插队，避免与编排抢时序。
+
+# 兜底：编排器 10 分钟未完成时恢复管理入口与面板（正常情况直接退出）
+[ -x /usr/sbin/boot-failsafe.sh ] && ( /usr/sbin/boot-failsafe.sh ) &
+
+exit 0

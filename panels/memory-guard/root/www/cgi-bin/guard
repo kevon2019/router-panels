@@ -1,0 +1,249 @@
+#!/bin/sh
+# Standalone boot-timing / memory / watchdog panel JSON API.
+# Executed by uhttpd as root.
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+LC_ALL=C
+umask 077
+
+SG_HOME=/usr/lib/memory-guard
+SG_SESSIONS=/tmp/memory-guard/sessions
+SG_PASSWD=/etc/privacy-panel/passwd
+[ -r "$SG_PASSWD" ] || SG_PASSWD=/etc/memory-guard/passwd
+
+method=${REQUEST_METHOD:-GET}
+qs=${QUERY_STRING:-}
+action=$(printf '%s' "$qs" | tr '&' '\n' | sed -n 's/^action=\([a-z_]*\)$/\1/p' | head -n 1)
+boot_arg=$(printf '%s' "$qs" | tr '&' '\n' | sed -n 's/^boot=\([A-Za-z0-9._-]*\)$/\1/p' | head -n 1)
+
+json_response() {
+	status="$1"
+	body="$2"
+	shift 2
+	printf 'Status: %s\r\n' "$status"
+	printf 'Content-Type: application/json; charset=utf-8\r\n'
+	printf 'Cache-Control: no-store, max-age=0\r\n'
+	printf 'X-Content-Type-Options: nosniff\r\n'
+	printf 'Referrer-Policy: no-referrer\r\n'
+	for h in "$@"; do
+		printf '%s\r\n' "$h"
+	done
+	printf '\r\n'
+	printf '%s\n' "$body"
+	exit 0
+}
+
+respond_error() {
+	code="$1"
+	msg="$2"
+	shift 2
+	body=$(jq -n --arg e "$msg" '{error: $e}')
+	json_response "$code" "$body" "$@"
+}
+
+read_body() {
+	len=${CONTENT_LENGTH:-0}
+	case "$len" in
+		''|*[!0-9]*) len=0 ;;
+	esac
+	if [ "$len" -gt 65536 ]; then
+		respond_error "413 Payload Too Large" "请求过大"
+	fi
+	if [ "$len" -gt 0 ]; then
+		BODY=$(dd bs=1 count="$len" 2>/dev/null)
+	else
+		BODY=""
+	fi
+}
+
+parse_json_body() {
+	read_body
+	if [ -n "$BODY" ] && ! printf '%s' "$BODY" | jq -e . >/dev/null 2>&1; then
+		respond_error "400 Bad Request" "请求格式错误"
+	fi
+}
+
+require_post() {
+	[ "$method" = "POST" ] || respond_error "405 Method Not Allowed" "请求方法不允许"
+}
+
+verify_password() {
+	[ -r "$SG_PASSWD" ] || return 1
+	line=$(cat "$SG_PASSWD" 2>/dev/null)
+	[ -n "$line" ] || return 1
+	salt=${line%%:*}
+	hash=${line#*:}
+	calc=$(printf '%s%s' "$salt" "$1" | sha256sum | awk '{print $1}')
+	[ -n "$calc" ] && [ "$hash" = "$calc" ]
+}
+
+session_token() {
+	printf '%s' "${HTTP_COOKIE:-}" | tr ';' '\n' |
+		sed -n 's/^[[:space:]]*sg_session=\([0-9a-f][0-9a-f]*\)[[:space:]]*$/\1/p' |
+		head -n 1
+}
+
+session_valid() {
+	tok="$1"
+	case "$tok" in
+		''|*[!0-9a-f]*) return 1 ;;
+	esac
+	[ "${#tok}" -eq 64 ] || return 1
+	f="$SG_SESSIONS/$tok"
+	[ -f "$f" ] || return 1
+	exp=$(cat "$f" 2>/dev/null)
+	case "$exp" in
+		''|*[!0-9]*) return 1 ;;
+	esac
+	if [ "$exp" -le "$(date +%s)" ]; then
+		rm -f "$f" 2>/dev/null
+		return 1
+	fi
+	return 0
+}
+
+require_auth() {
+	if ! session_valid "$(session_token)"; then
+		respond_error "401 Unauthorized" "请先登录" \
+			"Set-Cookie: sg_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"
+	fi
+}
+
+handle_login() {
+	parse_json_body
+	[ -r "$SG_PASSWD" ] || respond_error "503 Service Unavailable" "密码文件不存在，请先部署拦截控制面板"
+	pw=$(printf '%s' "$BODY" | jq -r '.password // empty' 2>/dev/null)
+	[ -n "$pw" ] || respond_error "400 Bad Request" "请输入密码"
+	verify_password "$pw" || respond_error "401 Unauthorized" "密码错误"
+	mkdir -p "$SG_SESSIONS" 2>/dev/null || respond_error "500 Internal Server Error" "无法创建会话目录"
+	chmod 700 "$SG_SESSIONS" 2>/dev/null
+	now=$(date +%s)
+	exp=$((now + 86400))
+	for f in "$SG_SESSIONS"/*; do
+		[ -f "$f" ] || continue
+		e=$(cat "$f" 2>/dev/null)
+		case "$e" in ''|*[!0-9]*) rm -f "$f" ;; *) [ "$e" -le "$now" ] && rm -f "$f" ;; esac
+	done
+	tok=$(openssl rand -hex 32 2>/dev/null) || respond_error "500 Internal Server Error" "无法生成会话"
+	printf '%s\n' "$exp" > "$SG_SESSIONS/$tok" || respond_error "500 Internal Server Error" "无法保存会话"
+	chmod 600 "$SG_SESSIONS/$tok" 2>/dev/null
+	sec=""
+	case "${HTTP_X_FORWARDED_PROTO:-}" in
+		https|HTTPS) sec="; Secure" ;;
+	esac
+	json_response "200 OK" '{"ok":true}' \
+		"Set-Cookie: sg_session=$tok; Path=/; Max-Age=86400; HttpOnly; SameSite=Strict$sec"
+}
+
+handle_logout() {
+	tok=$(session_token)
+	[ -n "$tok" ] && rm -f "$SG_SESSIONS/$tok" 2>/dev/null
+	json_response "200 OK" '{"ok":true}' \
+		"Set-Cookie: sg_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"
+}
+
+handle_status() {
+	[ -x "$SG_HOME/status.sh" ] || respond_error "503 Service Unavailable" "内存守护模块尚未安装"
+	body=$("$SG_HOME/status.sh" "$boot_arg" 2>/dev/null)
+	case "$body" in
+		'{'*) ;;
+		*) respond_error "500 Internal Server Error" "读取守护状态失败" ;;
+	esac
+	json_response "200 OK" "$body"
+}
+
+handle_config_set() {
+	parse_json_body
+	printf '%s' "$BODY" | jq -e '.config | type == "object" and length > 0' >/dev/null 2>&1 ||
+		respond_error "400 Bad Request" "配置格式不正确"
+	[ -x "$SG_HOME/control.sh" ] || respond_error "503 Service Unavailable" "内存守护模块尚未安装"
+	tmp=$(mktemp /tmp/guard-config.XXXXXX) || respond_error "500 Internal Server Error" "临时文件失败"
+	printf '%s' "$BODY" | jq -r '.config | to_entries[] | select(.key | type == "string") | [(.key), (.value | tostring)] | @tsv' > "$tmp" 2>/dev/null
+	failed=""
+	while IFS="$(printf '\t')" read -r key value; do
+		[ -n "$key" ] || continue
+		case "$key" in
+			AUTO_UPDATE_MEM_MIN|SOFT_MB|HARD_MB|CRITICAL_MB|SWAP_MIN_MB|DEFER_MIN_MB|RESUME_MB|SAMPLE_SEC|MAX_LOAD|WATCH_MAX_PER_HOUR|WATCH_SERVICES|ENABLED|AUTO_RESUME|AUTO_RECLAIM|WATCHDOG) ;;
+			*) failed="不支持的配置项：$key"; break ;;
+		esac
+		if ! "$SG_HOME/control.sh" set "$key" "$value" >/dev/null 2>&1; then
+			failed="配置项校验失败：$key"
+			break
+		fi
+	done < "$tmp"
+	rm -f "$tmp"
+	[ -z "$failed" ] || respond_error "400 Bad Request" "$failed"
+	json_response "200 OK" '{"ok":true}'
+}
+
+handle_action() {
+	parse_json_body
+	gact=$(printf '%s' "$BODY" | jq -r '.action // empty' 2>/dev/null)
+	case "$gact" in
+		drop_caches|pause_defer|resume_defer|restart_daemon|apply_config|prune_missing_defer|optimize_memory|optimize_boot|optimize_watchdog|optimize_all) ;;
+		*) respond_error "400 Bad Request" "不支持的操作" ;;
+	esac
+	[ -x "$SG_HOME/control.sh" ] || respond_error "503 Service Unavailable" "内存守护模块尚未安装"
+	out=$("$SG_HOME/control.sh" "$gact" 2>&1)
+	rc=$?
+	if [ "$rc" != "0" ]; then
+		last=$(printf '%s\n' "$out" | sed '/^[[:space:]]*$/d' | tail -n 1)
+		respond_error "502 Bad Gateway" "操作失败${last:+：$last}"
+	fi
+	json_response "200 OK" "$(jq -n --arg out "$out" '{ok:true,output:$out}')"
+}
+
+handle_service_set() {
+	parse_json_body
+	name=$(printf '%s' "$BODY" | jq -r '.name // empty' 2>/dev/null)
+	enabled=$(printf '%s' "$BODY" | jq -r '.enabled // empty' 2>/dev/null)
+	case "$name" in
+		''|*[!A-Za-z0-9_.-]*) respond_error "400 Bad Request" "服务名非法" ;;
+	esac
+	case "$enabled" in
+		0|1) ;;
+		*) respond_error "400 Bad Request" "enabled 只能是 0 或 1" ;;
+	esac
+	[ -x "$SG_HOME/control.sh" ] || respond_error "503 Service Unavailable" "内存守护模块尚未安装"
+	out=$("$SG_HOME/control.sh" service_toggle "$name" "$enabled" 2>&1)
+	rc=$?
+	if [ "$rc" != "0" ]; then
+		last=$(printf '%s\n' "$out" | sed '/^[[:space:]]*$/d' | tail -n 1)
+		respond_error "400 Bad Request" "${last:-服务开关失败}"
+	fi
+	json_response "200 OK" "$(jq -n --arg out "$out" '{ok:true,output:$out}')"
+}
+
+case "$action" in
+	login)
+		require_post
+		handle_login
+		;;
+	logout)
+		require_post
+		handle_logout
+		;;
+	status)
+		[ "$method" = "GET" ] || respond_error "405 Method Not Allowed" "请求方法不允许"
+		require_auth
+		handle_status
+		;;
+	config_set)
+		require_post
+		require_auth
+		handle_config_set
+		;;
+	action)
+		require_post
+		require_auth
+		handle_action
+		;;
+	service_set)
+		require_post
+		require_auth
+		handle_service_set
+		;;
+	*)
+		respond_error "404 Not Found" "未知操作"
+		;;
+esac

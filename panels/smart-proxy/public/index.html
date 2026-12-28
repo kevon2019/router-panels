@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>智能分流控制面板 · QWRT</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div id="login" class="login-screen">
+    <div class="login-card">
+      <h1>智能分流控制面板</h1>
+      <p>按应用 / 网站 / IP 管理 OpenBox 分流，支持跟随策略、指定节点和按延迟自动优选。</p>
+      <form id="login-form">
+        <label>Open-Box 面板密码
+          <input id="login-password" type="password" autocomplete="current-password" required>
+        </label>
+        <p class="muted small">这是 Open-Box 面板密码，不是路由器/LuCI 登录密码。已登录 LuCI 时，可从 LuCI 后台「服务 → 智能分流控制面板」免面板密码进入。</p>
+        <button class="btn primary" type="submit">登录</button>
+        <div id="login-error" class="error"></div>
+      </form>
+      <p class="hint">使用 Open-Box 面板当前密码。本面板会对运行中的 redirect/TUN 配置做安全叠加，不调用 Open-Box 面板 deploy。</p>
+    </div>
+  </div>
+
+  <div id="main" class="app-shell" style="display:none">
+    <header class="topbar">
+      <div class="brand">
+        <span class="mark">SP</span>
+        <div>
+          <h1>智能分流控制面板</h1>
+          <p class="sub">应用 / 网站 / IP 的统一分流面板</p>
+        </div>
+      </div>
+      <div class="top-status" id="top-status"></div>
+      <div class="top-actions">
+        <button class="btn primary" data-action="apply" id="btn-apply">应用更改</button>
+        <button class="btn" data-action="refresh">刷新</button>
+        <button class="btn ghost" data-action="logout">退出</button>
+      </div>
+    </header>
+    <nav class="tabs" id="nav">
+      <button data-action="tab" data-tab="overview">概览</button>
+      <button data-action="tab" data-tab="library">应用库</button>
+      <button data-action="tab" data-tab="ai">AI 查询</button>
+      <button data-action="tab" data-tab="discovery">发现</button>
+      <button data-action="tab" data-tab="fallback">GitHub 兜底</button>
+      <button data-action="tab" data-tab="nodes">节点 / 订阅</button>
+      <button data-action="tab" data-tab="engines">引擎</button>
+      <button data-action="tab" data-tab="diagnostics">诊断</button>
+    </nav>
+    <main id="view" class="view"></main>
+  </div>
+
+  <div id="modal" class="modal-backdrop" style="display:none">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-head">
+        <h2 id="modal-title">编辑应用</h2>
+        <button class="icon-btn" data-action="modal-close" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <label>名称 <input id="f-name" autocomplete="off"></label>
+          <label>分类 <select id="f-category"></select></label>
+          <label>图标 <input id="f-icon" autocomplete="off" maxlength="8"></label>
+          <label>规则权级
+            <select id="f-kind">
+              <option value="app">显式应用（高）</option>
+              <option value="ranking">应用库组 / 聚合规则（低于显式应用）</option>
+              <option value="auto-collect">自动归集（最低，系统）</option>
+            </select>
+          </label>
+          <label>层内优先级（越小越先） <input id="f-priority" type="number" min="0" max="9999" step="1"></label>
+          <div class="field wide"><span class="field-label">分流目标</span><span id="f-target-picker" class="target-picker-host"></span></div>
+          <label class="wide">说明 <input id="f-desc" autocomplete="off"></label>
+          <label class="check wide"><input id="f-enabled" type="checkbox"> 启用该应用</label>
+          <label class="check wide" id="f-favorite-wrap"><input id="f-favorite" type="checkbox"> 本人常用（附加标记；条目仍保留当前子分组）</label>
+          <label class="check wide"><input id="f-force-global" type="checkbox"> 全局强制（最高主层；所有设备统一使用该目标，覆盖设备策略与 GitHub 专用兜底）</label>
+        </div>
+        <div class="section-head">
+          <h3>匹配规则</h3>
+          <button class="btn small" data-action="add-rule">+ 添加规则</button>
+        </div>
+        <div id="rule-rows" class="rule-rows"></div>
+        <datalist id="rule-suggest"></datalist>
+        <p class="hint">域名 / 后缀 / 关键词按域名匹配；geosite / geoip 使用 Open-Box 内置规则集。例如 geosite: youtube、category-ai-!cn；geoip: netflix、cn。</p>
+        <p class="hint">同一层内 priority 数值越小越先；应用库条目内部顺序为：全局强制 &gt; 显式应用（默认）&gt; 应用库组 / 聚合规则 &gt; 自动归集。设备策略位于应用库之上；完整 3 主层（覆盖层 &gt; 基础层 &gt; 应用库层）见概览“分流生效权级”。</p>
+        <p class="hint">分流目标采用“目标类型 + 具体项目”两级选择：OpenBox 策略、自动优选、节点组、具体节点；跟随组默认目标单独一类。这样不会再在一个下拉里混排大量节点和相似选项。</p>
+        <p class="hint">“跟随应用库组默认目标”会动态使用该应用所在分组（或父分组）的组默认目标，组默认目标在应用库分组管理中设置；单个应用选择具体目标即可覆盖组默认目标。当前分组及父分组都没有组默认目标时不能保存此模式。</p>
+        <p class="hint">选择“具体节点”或“自动优选（按订阅）”时，节点会在应用时按需加载；选择“自动优选（全部节点）”会加载全部节点，较重。</p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" data-action="modal-cancel">取消</button>
+        <button class="btn primary" data-action="modal-save">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="device-modal" class="modal-backdrop" style="display:none">
+    <div class="modal-card" style="width:min(880px,100%)">
+      <div class="modal-head">
+        <h2>设备策略（基础 + 可选例外）</h2>
+        <button class="icon-btn" data-action="device-modal-close" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="device-summary">
+          <div class="between">
+            <strong id="dp-name"></strong>
+            <span id="dp-online"></span>
+          </div>
+          <div class="mono" id="dp-info"></div>
+          <div class="small muted" id="dp-stats"></div>
+        </div>
+        <div class="preset-row" id="dp-presets">
+          <span class="muted small" style="align-self:center">快捷预设：</span>
+          <button type="button" class="preset-btn" data-action="device-preset" data-preset="policy:国内">全部国内</button>
+          <button type="button" class="preset-btn" data-action="device-preset" data-preset="policy:国外">整机代理（国外）</button>
+          <button type="button" class="preset-btn" data-action="device-preset" data-preset="follow">跟随应用库</button>
+        </div>
+        <div class="form-grid">
+          <label class="wide">基础策略模式
+            <select id="dp-mode">
+              <option value="follow">跟随应用库（不覆盖设备）</option>
+              <option value="override">覆盖此设备的全部流量</option>
+            </select>
+          </label>
+          <div class="field wide" id="dp-target-wrap"><span class="field-label">第一层 · 全机基础策略（1 个）</span>
+            <span id="dp-target-picker" class="target-picker-host"></span>
+          </div>
+        </div>
+        <p class="hint"><strong>第一层基础策略</strong>保存后设备策略即完成（会关闭弹窗）。<strong>第二层应用库组例外、第三层应用库例外都是可选</strong>：没有要例外处理的应用时留空即可，不会生成规则，也不会阻止保存第一层；只有勾选应用库组 / 应用后，才会显示本层目标设置和保存按钮，本层保存后立即生效（不关闭弹窗）。已勾选例外但还没点本层保存时，保存第一层或关闭弹窗不会自动保存这些勾选。</p>
+        <p class="hint">本设备内顺序：第三层 > 第二层 > 第一层；每个设备最多 20 个应用库组 / 应用库例外；具体例外目标不能与基础策略相同（“沿用原策略”按应用库当前目标动态生效）。完整 3 主层（覆盖层 &gt; 基础层 &gt; 应用库层）见概览“分流生效权级”。第一层默认“全部国内”（策略「国内」）；局域网 / 私网直连规则仍然优先。设备 IP 变化后请重新保存，最好在路由器上做静态 DHCP 绑定。</p>
+        <p class="hint">目标选择采用“目标类型 + 具体项目”两级：OpenBox 策略 / 自动优选 / 节点组 / 具体节点。</p>
+
+        <div class="section-head"><h3>第二层 · 应用库组例外（可选）</h3><span id="dp-group-count" class="badge"></span></div>
+        <div id="dp-groups" class="list"></div>
+        <div id="dp-group-picks" class="bulk-list" style="margin-top:10px"></div>
+        <label class="check" id="dp-group-per-item-wrap" style="margin-top:8px"><input id="dp-group-per-item" type="checkbox"> 逐项设置（为每个已选应用库组单独选择目标；勾选后此项替换下方统一目标）</label>
+        <div id="dp-group-selected-targets" class="list" style="margin-top:8px"></div>
+        <div class="form-grid" id="dp-group-target-form" style="margin-top:10px">
+          <div class="field wide" id="dp-group-target-wrap"><span class="field-label">组例外统一目标（多选后统一应用）</span><span id="dp-group-target-picker" class="target-picker-host"></span></div>
+        </div>
+        <div class="row" id="dp-group-save-wrap" style="margin-top:8px">
+          <button class="btn small primary" data-action="device-group-save">保存应用库组例外</button>
+        </div>
+        <p class="hint">“沿用原策略”：应用库项按其当前目标（策略 / 节点组 / 节点 / 自动订阅）生效；应用库组按组内每个应用各自当前目标生效。逐项设置时，每个已选项单独选择目标；取消逐项设置即可用统一目标。</p>
+
+        <div class="section-head"><h3>第三层 · 应用库例外（可选）</h3><span id="dp-item-count" class="badge"></span></div>
+        <div class="toolbar" style="margin-bottom:8px">
+          <input id="dp-item-search" type="search" placeholder="搜索应用 / 分类，多选例外" autocomplete="off">
+        </div>
+        <div id="dp-items" class="list"></div>
+        <div id="dp-item-picks" class="bulk-list" style="margin-top:10px"></div>
+        <label class="check" id="dp-item-per-item-wrap" style="margin-top:8px"><input id="dp-item-per-item" type="checkbox"> 逐项设置（为每个已选应用库单独选择目标；勾选后此项替换下方统一目标）</label>
+        <div id="dp-item-selected-targets" class="list" style="margin-top:8px"></div>
+        <div class="form-grid" id="dp-item-target-form" style="margin-top:10px">
+          <div class="field wide" id="dp-item-target-wrap"><span class="field-label">应用例外统一目标（多选后统一应用）</span><span id="dp-item-target-picker" class="target-picker-host"></span></div>
+        </div>
+        <div class="row" id="dp-item-save-wrap" style="margin-top:8px">
+          <button class="btn small primary" data-action="device-item-save">保存应用例外</button>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn danger" data-action="device-delete" id="dp-delete">移除设备 / 清除全部策略</button>
+        <button class="btn" data-action="device-modal-cancel">取消</button>
+        <button class="btn primary" data-action="device-save">保存基础策略</button>
+        <button class="btn primary" data-action="device-save-apply">保存并应用</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="add-device-modal" class="modal-backdrop" style="display:none">
+    <div class="modal-card" style="width:min(540px,100%)">
+      <div class="modal-head">
+        <h2>添加设备</h2>
+        <button class="icon-btn" data-action="add-device-close" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <label class="wide">设备名称（可选）
+            <input id="ad-name" type="text" maxlength="80" placeholder="例如：客厅平板">
+          </label>
+          <label class="wide">局域网 IPv4（必填）
+            <input id="ad-ip" type="text" inputmode="decimal" placeholder="例如：192.168.1.123" autocomplete="off">
+          </label>
+          <label class="wide">MAC 地址（可选，留空自动从 DHCP / ARP 识别）
+            <input id="ad-mac" type="text" placeholder="aa:bb:cc:dd:ee:ff" autocomplete="off">
+          </label>
+        </div>
+        <p class="hint">添加后，该设备的基础策略默认为“全部国内”（策略「国内」）；第二、三层例外为可选，可在随后打开的弹窗中按需配置，直接关闭也不影响设备。建议在路由器 DHCP 中为该设备绑定静态 IP。</p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" data-action="add-device-cancel">取消</button>
+        <button class="btn primary" data-action="add-device-save">添加设备</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="device-name-modal" class="modal-backdrop" style="display:none">
+    <div class="modal-card" style="width:min(480px,100%)">
+      <div class="modal-head">
+        <h2>编辑设备名称</h2>
+        <button class="icon-btn" data-action="device-name-close" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="hint" id="device-name-info"></p>
+        <label class="wide">设备名称（可手动输入）
+          <input id="device-name-input" maxlength="80" autocomplete="off" placeholder="例如：X55上网卡">
+        </label>
+        <p class="hint">留空保存会清除自定义名称，恢复为 OpenBox / DHCP 自动名称。</p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" data-action="device-name-cancel">取消</button>
+        <button class="btn primary" data-action="device-name-save">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="access-modal" class="modal-backdrop" style="display:none">
+    <div class="modal-card" style="width:min(1180px,100%)">
+      <div class="modal-head">
+        <h2 id="access-title">最近访问（30天）</h2>
+        <button class="icon-btn" data-action="access-close" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="access-summary" class="access-summary"></div>
+        <div class="toolbar">
+          <input id="access-search" type="search" placeholder="筛选域名 / 目标 IP" autocomplete="off">
+          <button class="btn small" data-action="access-search">筛选</button>
+          <button class="btn small" data-action="access-refresh">刷新</button>
+          <span class="muted small" id="access-count"></span>
+        </div>
+        <div id="access-table"></div>
+        <div id="access-pager" class="access-pager"></div>
+        <p class="hint">本面板每 5 秒采样 OpenBox 连接表并保留 30 天；列表包含已经结束的连接会话。短于采样间隔的连接可能不会单独呈现。该视图只读，修改设备策略请返回设备卡片。</p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" data-action="access-close">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="lookup-modal" class="modal-backdrop" style="display:none">
+    <div class="modal-card" style="width:min(760px,100%)">
+      <div class="modal-head">
+        <h2 id="lookup-title">域名 / IP 关联查询</h2>
+        <button class="icon-btn" data-action="lookup-close" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body" id="lookup-body"></div>
+      <div class="modal-foot">
+        <button class="btn" data-action="lookup-close">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="bulk-modal" class="modal-backdrop" style="display:none">
+    <div class="modal-card" style="width:min(900px,100%)">
+      <div class="modal-head">
+        <h2>批量迁移应用</h2>
+        <button class="icon-btn" data-action="bulk-migrate-close" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="hint" id="bulk-info"></p>
+        <div class="toolbar">
+          <input id="bulk-search" type="search" placeholder="搜索应用名称 / 域名 / 目标" autocomplete="off">
+          <label class="check"><input type="checkbox" id="bulk-all"> 全选当前列表</label>
+          <span class="muted small" id="bulk-count"></span>
+        </div>
+        <label>迁移到分组
+          <select id="bulk-target"></select>
+        </label>
+        <div id="bulk-list" class="bulk-list"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" data-action="bulk-migrate-cancel">取消</button>
+        <button class="btn primary" id="bulk-confirm" data-action="bulk-migrate-confirm">迁移选中</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="category-target-modal" class="modal-backdrop" style="display:none">
+    <div class="modal-card" style="width:min(600px,100%)">
+      <div class="modal-head">
+        <h2>应用库组默认目标</h2>
+        <button class="icon-btn" data-action="category-target-close" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="device-summary">
+          <div class="between">
+            <strong id="ct-name"></strong>
+            <span id="ct-count" class="badge"></span>
+          </div>
+          <div class="small muted" id="ct-effective"></div>
+        </div>
+        <div class="form-grid">
+          <div class="field wide"><span class="field-label">组默认目标</span>
+            <span id="ct-target-picker" class="target-picker-host"></span>
+          </div>
+        </div>
+        <p class="hint">目标选择采用“目标类型 + 具体项目”两级；“不设置”表示继承父分组默认目标。</p>
+        <label class="check wide"><input id="ct-apply-all" type="checkbox"> 同时把本分组（含子分组）的已启用应用改为“跟随应用库组默认目标”（会覆盖这些应用原有的具体目标；子分组已有自己的默认目标时仍用子分组默认）</label>
+        <p class="hint">“不设置”表示该分组不单独定义默认目标，将继承父分组的默认目标；顶级分组“不设置”表示没有默认目标。应用库中目标为“跟随应用库组默认目标”的应用会动态使用这里设置的目标；单个应用仍可用具体目标覆盖。修改或清除默认目标前，请确认依赖它的应用已有其他具体目标。</p>
+        <p class="hint" id="ct-warning"></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" data-action="category-target-cancel">取消</button>
+        <button class="btn primary" data-action="category-target-save">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="category-delete-modal" class="modal-backdrop" style="display:none">
+    <div class="modal-card" style="width:min(620px,100%)">
+      <div class="modal-head">
+        <h2>删除分组</h2>
+        <button class="icon-btn" data-action="category-delete-close" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="hint" id="category-delete-info"></p>
+        <div id="category-delete-target-wrap">
+          <label>分组内直属应用迁移到
+            <select id="category-delete-target"></select>
+          </label>
+        </div>
+        <p class="hint" id="category-delete-warn"></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" data-action="category-delete-cancel">取消</button>
+        <button class="btn danger" data-action="category-delete-confirm">确认删除</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" style="display:none"></div>
+  <div id="busy" class="busy" style="display:none"><div class="busy-card"><span class="spinner"></span><p id="busy-text">正在处理…</p></div></div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

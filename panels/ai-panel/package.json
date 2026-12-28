@@ -1,0 +1,14 @@
+{
+  "name": "ai-panel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Lightweight standalone AI chat panel with provider management, tools/MCP, and embedded TRAE Work.",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  }
+}

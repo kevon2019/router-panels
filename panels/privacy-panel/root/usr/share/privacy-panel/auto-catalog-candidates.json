@@ -1,0 +1,197 @@
+{
+  "version": 1,
+  "criteria": {
+    "provider": "GitHub",
+    "max_age_days": 365,
+    "top_n": 10,
+    "scope": "DNS-compatible ad/tracker blocklist repositories (apps and browser-only filter collections excluded)"
+  },
+  "repos": [
+    {
+      "id": "stevenblack",
+      "name": "StevenBlack Hosts",
+      "repo": "StevenBlack/hosts",
+      "branch": "master",
+      "stars": 31626,
+      "pushed_at": "2026-12-19T15:01:29Z",
+      "archived": false,
+      "primary": "hosts",
+      "variants": [
+        { "id": "hosts", "name": "Hosts 主列表", "path": "hosts", "format": "hosts" }
+      ]
+    },
+    {
+      "id": "hagezi",
+      "name": "HaGeZi DNS Blocklists",
+      "repo": "hagezi/dns-blocklists",
+      "branch": "main",
+      "stars": 29986,
+      "pushed_at": "2026-12-20T23:31:57Z",
+      "archived": false,
+      "primary": "light",
+      "variants": [
+        { "id": "light", "name": "Multi Light（轻量）", "path": "dnsmasq/light.txt", "format": "dnsmasq" },
+        { "id": "multi", "name": "Multi（标准）", "path": "dnsmasq/multi.txt", "format": "dnsmasq" },
+        { "id": "ip-tif", "name": "IP TIF（威胁情报 IP）", "path": "ips/tif.txt", "format": "ip", "kind": "ip", "autoip": true },
+        { "id": "ip-nameserver", "name": "IP Nameserver（DNS 服务器）", "path": "ips/nameserver.txt", "format": "ip", "kind": "ip" },
+        { "id": "ip-doh", "name": "IP DoH", "path": "ips/doh.txt", "format": "ip", "kind": "ip" }
+      ]
+    },
+    {
+      "id": "antiad",
+      "name": "anti-AD",
+      "repo": "privacy-protection-tools/anti-AD",
+      "branch": "master",
+      "stars": 11063,
+      "pushed_at": "2026-12-19T21:32:31Z",
+      "archived": false,
+      "primary": "domains",
+      "variants": [
+        { "id": "domains", "name": "中文广告/追踪域名", "url": "https://anti-ad.net/domains.txt", "format": "domain" }
+      ]
+    },
+    {
+      "id": "217heidai",
+      "name": "217heidai Adblock Filters",
+      "repo": "217heidai/adblockfilters",
+      "branch": "main",
+      "stars": 7986,
+      "pushed_at": "2026-12-21T04:54:57Z",
+      "archived": false,
+      "primary": "dnslite",
+      "variants": [
+        { "id": "dnslite", "name": "DNS 轻量规则", "path": "rules/adblockdnslite.txt", "format": "adblock" },
+        { "id": "dnsfull", "name": "DNS 完整规则", "path": "rules/adblockdns.txt", "format": "adblock" },
+        { "id": "domainlite", "name": "域名轻量规则", "path": "rules/adblockdomainlite.txt", "format": "domain" },
+        { "id": "domainfull", "name": "域名完整规则", "path": "rules/adblockdomain.txt", "format": "domain" }
+      ]
+    },
+    {
+      "id": "tg",
+      "name": "AWAvenue Ads Rule",
+      "repo": "TG-Twilight/AWAvenue-Ads-Rule",
+      "branch": "main",
+      "stars": 7052,
+      "pushed_at": "2026-12-02T03:21:57Z",
+      "archived": false,
+      "primary": "dnsmasq-ads",
+      "variants": [
+        { "id": "dnsmasq-ads", "name": "Dnsmasq 仅广告", "path": "Filters/AWAvenue-Ads-Rule-Dnsmasq-Only.Ads.conf", "format": "dnsmasq" },
+        { "id": "dnsmasq-full", "name": "Dnsmasq 完整", "path": "Filters/AWAvenue-Ads-Rule-Dnsmasq.conf", "format": "dnsmasq" }
+      ]
+    },
+    {
+      "id": "blocklistproject",
+      "name": "BlockListProject Lists",
+      "repo": "blocklistproject/Lists",
+      "branch": "main",
+      "stars": 5167,
+      "pushed_at": "2026-10-27T07:45:07Z",
+      "archived": true,
+      "primary": "basic",
+      "variants": [
+        { "id": "basic", "name": "Basic 综合", "path": "basic.txt", "format": "domain" },
+        { "id": "ads", "name": "Ads 广告", "path": "ads.txt", "format": "domain" },
+        { "id": "tracking", "name": "Tracking 追踪", "path": "tracking.txt", "format": "domain" },
+        { "id": "phishing", "name": "Phishing 钓鱼", "path": "phishing.txt", "format": "domain" },
+        { "id": "abuse-ip", "name": "Abuse IP", "path": "abuse.ip", "format": "ip", "kind": "ip", "autoip": true }
+      ]
+    },
+    {
+      "id": "cats",
+      "name": "Cats-Team AdRules",
+      "repo": "Cats-Team/AdRules",
+      "branch": "main",
+      "stars": 3717,
+      "pushed_at": "2026-12-21T03:36:07Z",
+      "archived": false,
+      "primary": "dns",
+      "variants": [
+        { "id": "dns", "name": "DNS 规则", "path": "dns.txt", "format": "domain" },
+        { "id": "domain", "name": "域名规则", "path": "domain.txt", "format": "domain" }
+      ]
+    },
+    {
+      "id": "kboghdady",
+      "name": "YouTube Ads 4 Pi-hole",
+      "repo": "kboghdady/youTube_ads_4_pi-hole",
+      "branch": "master",
+      "stars": 2734,
+      "pushed_at": "2026-12-17T22:54:54Z",
+      "archived": false,
+      "primary": "black",
+      "variants": [
+        { "id": "black", "name": "YouTube 广告域名", "path": "black.list", "format": "domain" }
+      ]
+    },
+    {
+      "id": "dandelion",
+      "name": "DandelionSprout Adfilt",
+      "repo": "DandelionSprout/adfilt",
+      "branch": "master",
+      "stars": 2338,
+      "pushed_at": "2026-12-20T04:03:39Z",
+      "archived": false,
+      "primary": "compilation",
+      "variants": [
+        { "id": "compilation", "name": "AdGuard Home 汇总", "path": "AdGuard%20Home%20Compilation%20List/AdGuardHomeCompilationList.txt", "format": "adblock" },
+        { "id": "compilation-ips", "name": "AdGuard Home IP 条目", "path": "AdGuard%20Home%20Compilation%20List/AdGuardHomeCompilationListIPs.txt", "format": "ip", "kind": "ip", "autoip": true }
+      ]
+    },
+    {
+      "id": "1hosts",
+      "name": "1Hosts Lite",
+      "repo": "badmojr/1Hosts",
+      "branch": "master",
+      "stars": 2296,
+      "pushed_at": "2026-09-03T12:28:12Z",
+      "archived": false,
+      "primary": "lite-domains",
+      "variants": [
+        { "id": "lite-domains", "name": "Lite 域名", "path": "Lite/domains.txt", "format": "domain" },
+        { "id": "lite-adblock", "name": "Lite Adblock", "path": "Lite/adblock.txt", "format": "adblock" },
+        { "id": "lite-dnsmasq", "name": "Lite Dnsmasq", "path": "Lite/dnsmasq.conf", "format": "dnsmasq" }
+      ]
+    },
+    {
+      "id": "phishdestroy",
+      "name": "PhishDestroy DestroyList",
+      "repo": "phishdestroy/destroylist",
+      "branch": "main",
+      "stars": 2185,
+      "pushed_at": "2026-12-21T08:04:32Z",
+      "archived": false,
+      "primary": "list",
+      "variants": [
+        { "id": "list", "name": "Phishing/Scam 域名", "path": "list.txt", "format": "domain" }
+      ]
+    },
+    {
+      "id": "mullvad",
+      "name": "Mullvad DNS Blocklists",
+      "repo": "mullvad/dns-blocklists",
+      "branch": "main",
+      "stars": 2013,
+      "pushed_at": "2026-12-21T06:23:50Z",
+      "archived": false,
+      "primary": "relay-privacy",
+      "variants": [
+        { "id": "relay-privacy", "name": "Privacy 域名", "path": "output/relay/relay_privacy.txt", "format": "domain" },
+        { "id": "relay-malware", "name": "Malware 域名", "path": "output/relay/relay_malware.txt", "format": "domain" }
+      ]
+    },
+    {
+      "id": "adguardsdns",
+      "name": "AdGuard DNS Filter",
+      "repo": "AdguardTeam/AdGuardSDNSFilter",
+      "branch": "master",
+      "stars": 1473,
+      "pushed_at": "2026-12-21T06:20:30Z",
+      "archived": false,
+      "primary": "filter",
+      "variants": [
+        { "id": "filter", "name": "AdGuard DNS Filter", "url": "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt", "format": "adblock" }
+      ]
+    }
+  ]
+}

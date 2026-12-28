@@ -1,0 +1,1234 @@
+#!/bin/sh
+# Privacy panel JSON API. Executed by uhttpd as root.
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+LC_ALL=C
+umask 077
+. /usr/lib/privacy-panel/common.sh
+
+method=${REQUEST_METHOD:-GET}
+qs=${QUERY_STRING:-}
+action=$(printf '%s' "$qs" | tr '&' '\n' | sed -n 's/^action=\([a-z_]*\)$/\1/p' | head -n 1)
+
+json_response() {
+	status="$1"
+	body="$2"
+	shift 2
+	printf 'Status: %s\r\n' "$status"
+	printf 'Content-Type: application/json; charset=utf-8\r\n'
+	printf 'Cache-Control: no-store, max-age=0\r\n'
+	printf 'X-Content-Type-Options: nosniff\r\n'
+	printf 'Referrer-Policy: no-referrer\r\n'
+	for h in "$@"; do
+		printf '%s\r\n' "$h"
+	done
+	printf '\r\n'
+	printf '%s\n' "$body"
+	exit 0
+}
+
+respond_error() {
+	code="$1"
+	msg="$2"
+	shift 2
+	body=$(jq -n --arg e "$msg" '{error: $e}')
+	json_response "$code" "$body" "$@"
+}
+
+read_body() {
+	len=${CONTENT_LENGTH:-0}
+	case "$len" in
+		''|*[!0-9]*) len=0 ;;
+	esac
+	if [ "$len" -gt 65536 ]; then
+		respond_error "413 Payload Too Large" "请求过大"
+	fi
+	if [ "$len" -gt 0 ]; then
+		BODY=$(dd bs=1 count="$len" 2>/dev/null)
+	else
+		BODY=""
+	fi
+}
+
+parse_json_body() {
+	read_body
+	if [ -n "$BODY" ] && ! printf '%s' "$BODY" | jq -e . >/dev/null 2>&1; then
+		respond_error "400 Bad Request" "请求格式错误"
+	fi
+}
+
+require_post() {
+	[ "$method" = "POST" ] || respond_error "405 Method Not Allowed" "请求方法不允许"
+}
+
+cookie_domain() {
+	host=${HTTP_HOST:-}
+	host=${host%%:*}
+	case "$host" in
+		*.example.com|example.com) printf '; Domain=.example.com' ;;
+	esac
+}
+
+session_token() {
+	printf '%s' "${HTTP_COOKIE:-}" | tr ';' '\n' |
+		sed -n 's/^[[:space:]]*pp_session=\([0-9a-f][0-9a-f]*\)[[:space:]]*$/\1/p' |
+		head -n 1
+}
+
+session_valid() {
+	tok="$1"
+	case "$tok" in
+		''|*[!0-9a-f]*) return 1 ;;
+	esac
+	[ "${#tok}" -eq 64 ] || return 1
+	f="$PP_SESSIONS/$tok"
+	[ -f "$f" ] || return 1
+	exp=$(cat "$f" 2>/dev/null)
+	case "$exp" in
+		''|*[!0-9]*) return 1 ;;
+	esac
+	if [ "$exp" -le "$(date +%s)" ]; then
+		rm -f "$f" 2>/dev/null
+		return 1
+	fi
+	return 0
+}
+
+luci_session_valid() {
+	sid=$(printf '%s' "${HTTP_COOKIE:-}" | tr ';' '\n' |
+		sed -n 's/^[[:space:]]*sysauth_sso=\([0-9a-f][0-9a-f]*\)[[:space:]]*$/\1/p' |
+		head -n 1)
+	[ -n "$sid" ] || return 1
+	out=$(ubus call session get "{\"ubus_rpc_session\":\"$sid\"}" 2>/dev/null)
+	printf '%s' "$out" | grep -qE '"username"[[:space:]]*:[[:space:]]*"root"'
+}
+
+require_auth() {
+	CURRENT_TOKEN=$(session_token)
+	if ! session_valid "$CURRENT_TOKEN"; then
+		if ! luci_session_valid; then
+			respond_error "401 Unauthorized" "请先登录" \
+				"Set-Cookie: pp_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"
+		fi
+	fi
+}
+
+file_json_array() {
+	if [ -r "$1" ]; then
+		jq -R -s 'split("\n") | map(select(length > 0))' "$1" 2>/dev/null || printf '[]'
+	else
+		printf '[]'
+	fi
+}
+
+count_file() {
+	if [ -r "$1" ]; then
+		wc -l < "$1" | tr -d ' '
+	else
+		printf '0'
+	fi
+}
+
+count_active() {
+	f="$1"
+	allow="$PP_DIR/allow.txt"
+	[ -r "$f" ] || { printf '0'; return; }
+	if [ -s "$allow" ]; then
+		awk 'NR == FNR { a[$0] = 1; next } !($0 in a)' "$allow" "$f" | wc -l | tr -d ' '
+	else
+		wc -l < "$f" | tr -d ' '
+	fi
+}
+
+read_meta() {
+	if [ -r "$1" ]; then
+		head -n 1 "$1" | tr -d '\r\n'
+	else
+		printf 'unknown'
+	fi
+}
+
+build_devices_json() {
+	leases=/tmp/dhcp.leases
+	if [ ! -r "$leases" ] || [ ! -s "$leases" ]; then
+		printf '[]'
+		return
+	fi
+	now=$(date +%s)
+	awk -v now="$now" -v selfile="$PP_DIR/macs.txt" '
+		BEGIN {
+			while ((getline line < selfile) > 0) sel[line] = 1
+			close(selfile)
+		}
+		$1 + 0 > now {
+			print $2 "\t" $3 "\t" $4 "\t" (($2 in sel) ? "1" : "0")
+		}' "$leases" |
+		jq -R -s '
+			split("\n") | map(select(length > 0)) |
+			map(split("\t") | {
+				mac: .[0],
+				ip: .[1],
+				hostname: .[2],
+				selected: (.[3] == "1")
+			})' 2>/dev/null || printf '[]'
+}
+
+build_status_json() {
+	a_on=false; is_enabled ENABLE_A && a_on=true
+	b_on=false; is_enabled ENABLE_B && b_on=true
+	doh_on=false; is_enabled ENABLE_DOH && doh_on=true
+	stats_on=false; is_enabled ENABLE_STATS && stats_on=true
+	hijack=false; is_enabled DNS_HIJACK && hijack=true
+	dot=false; is_enabled BLOCK_DOT && dot=true
+	ipblock=false; is_enabled BLOCK_IPS && ipblock=true
+	privacy_on=false; is_enabled ENABLE_PRIVACY && privacy_on=true
+	ads_auto=false; is_enabled ENABLE_ADS_AUTO && ads_auto=true
+	adv_auto=false; is_enabled ENABLE_ADV_AUTO && adv_auto=true
+	ai_on=false; is_enabled ENABLE_AI_UPDATE && ai_on=true
+	auto_video=false; is_enabled AD_AUTO_VIDEO && auto_video=true
+	ad_profile=$(cfg_get AD_PROFILE)
+	case "$ad_profile" in daily|video) ;; *) ad_profile=daily ;; esac
+	auto_video_ttl=$(cfg_get AD_AUTO_VIDEO_TTL)
+	case "$auto_video_ttl" in ''|*[!0-9]*) auto_video_ttl=900 ;; esac
+
+	lan_if=$(cfg_get LAN_IF)
+	[ -n "$lan_if" ] || lan_if=br-lan
+	hostname=$(uci get system.@system[0].hostname 2>/dev/null)
+	[ -n "$hostname" ] || hostname=OpenWrt
+	lan_ip=$(ip -4 addr show dev "$lan_if" 2>/dev/null | awk '/inet / { sub(/\/.*/, "", $2); print $2; exit }')
+	uptime_now=$(awk '{ print int($1) }' /proc/uptime 2>/dev/null)
+	[ -n "$uptime_now" ] || uptime_now=0
+	now=$(date '+%Y-%m-%d %H:%M:%S')
+
+	a_total=$(count_file "$PP_LISTS/A.txt")
+	b_total=$(count_file "$PP_LISTS/B.txt")
+	custom_total=$(count_file "$PP_DIR/custom.txt")
+	allow_total=$(count_file "$PP_DIR/allow.txt")
+	doh_total=$(count_file "$PP_DOH")
+	ip_count=$(count_file "$PP_DIR/iplist.txt")
+	a_active=$(count_active "$PP_LISTS/A.txt")
+	b_active=$(count_active "$PP_LISTS/B.txt")
+	doh_active=$(count_active "$PP_DOH")
+	ads_auto_total=$(count_file "$PP_LISTS/ads-auto.txt")
+	adv_auto_total=$(count_file "$PP_LISTS/adv-auto.txt")
+	ads_auto_ips_total=$(count_file "$PP_LISTS/ads-auto-ips.txt")
+	adv_auto_ips_total=$(count_file "$PP_LISTS/adv-auto-ips.txt")
+	ads_auto_ips6_total=$(count_file "$PP_LISTS/ads-auto-ips6.txt")
+	adv_auto_ips6_total=$(count_file "$PP_LISTS/adv-auto-ips6.txt")
+	ads_auto_updated=$(read_meta "$PP_AUTO_DIR/ads.stamp")
+	adv_auto_updated=$(read_meta "$PP_AUTO_DIR/adv.stamp")
+	ads_sources_count=$(count_file "$PP_ADS_SOURCES")
+	adv_sources_json=$(file_json_array "$PP_ADV_SOURCES")
+	if [ -r "$PP_AUTO_CATALOG" ]; then
+		catalog_json=$(jq -c . "$PP_AUTO_CATALOG" 2>/dev/null)
+	else
+		catalog_json='null'
+	fi
+	[ -n "$catalog_json" ] || catalog_json='null'
+	if [ -r "$PP_AUTO_GROUPS" ]; then
+		groups_json=$(jq -c . "$PP_AUTO_GROUPS" 2>/dev/null)
+	else
+		groups_json=$(jq -c . "$PP_AUTO_GROUPS_DEFAULT" 2>/dev/null)
+	fi
+	[ -n "$groups_json" ] || groups_json='{}'
+	if [ -r "$PP_AD_RULES" ]; then
+		ad_rules_json=$(jq -c . "$PP_AD_RULES" 2>/dev/null)
+	else
+		ad_rules_json=$(jq -c . "$PP_AD_RULES_DEFAULT" 2>/dev/null)
+	fi
+	[ -n "$ad_rules_json" ] || ad_rules_json='{}'
+	video_allow_count=$(count_file "$PP_VIDEO_ALLOW")
+	video_dns_ready=false
+	grep -q ':14B4 ' /proc/net/udp /proc/net/tcp 2>/dev/null && video_dns_ready=true
+	now_epoch=$(date +%s)
+	if [ -r "$PP_VIDEO_STATE" ]; then
+		video_devices_json=$(awk -v now="$now_epoch" '$2 + 0 > now { print $1 "\t" $2 }' "$PP_VIDEO_STATE" |
+			jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {mac: .[0], expires: (.[1] | tonumber)})' 2>/dev/null)
+	else
+		video_devices_json='[]'
+	fi
+	[ -n "$video_devices_json" ] || video_devices_json='[]'
+	mem_available=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null)
+	[ -n "$mem_available" ] || mem_available=0
+	auto_mem_min=$(cfg_get AUTO_UPDATE_MEM_MIN)
+	case "$auto_mem_min" in ''|*[!0-9]*) auto_mem_min=300 ;; esac
+	if [ "$auto_mem_min" -lt 50 ] || [ "$auto_mem_min" -gt 4096 ]; then
+		auto_mem_min=300
+	fi
+	blocked_total=$(grep -c '^address=' "$PP_DNSMASQ_DIR/10-block.conf" 2>/dev/null)
+	case "$blocked_total" in ''|*[!0-9]*) blocked_total=0 ;; esac
+	ai_ads_total=$(count_file "$PP_AI_ADS")
+	ai_custom_total=$(count_file "$PP_AI_CUSTOM")
+	ai_adv_total=$(count_file "$PP_AI_ADV")
+	ai_state_json='{}'
+	if [ -r "$PP_AI_STATE" ] && jq -e 'type=="object"' "$PP_AI_STATE" >/dev/null 2>&1; then
+		ai_state_json=$(jq -c . "$PP_AI_STATE" 2>/dev/null)
+	fi
+	[ -n "$ai_state_json" ] || ai_state_json='{}'
+	next_q_epoch=0
+	if [ -r "$PP_AI_NEXT_QUARTERLY" ]; then
+		v=$(cat "$PP_AI_NEXT_QUARTERLY" 2>/dev/null)
+		case "$v" in ''|*[!0-9]*) ;; *) next_q_epoch=$v ;; esac
+	fi
+	next_s_epoch=0
+	if [ -r "$PP_AI_NEXT_SEMIANNUAL" ]; then
+		v=$(cat "$PP_AI_NEXT_SEMIANNUAL" 2>/dev/null)
+		case "$v" in ''|*[!0-9]*) ;; *) next_s_epoch=$v ;; esac
+	fi
+
+	custom_json=$(file_json_array "$PP_DIR/custom.txt")
+	allow_json=$(file_json_array "$PP_DIR/allow.txt")
+	macs_json=$(file_json_array "$PP_DIR/macs.txt")
+	iplist_json=$(file_json_array "$PP_DIR/iplist.txt")
+	doh_json=$(file_json_array "$PP_DOH")
+	devices_json=$(build_devices_json)
+
+	if [ "$stats_on" = "true" ] && [ -x /usr/lib/privacy-panel/stats.sh ]; then
+		stats_json=$(/usr/lib/privacy-panel/stats.sh 2>/dev/null)
+		case "$stats_json" in
+			'{'*) ;;
+			*) stats_json='{"total":0,"today":0,"top":[],"recent":[]}' ;;
+		esac
+	else
+		stats_json='{"total":0,"today":0,"top":[],"recent":[]}'
+	fi
+
+	if [ -r "$PP_LISTS/updated" ]; then
+		updated=$(read_meta "$PP_LISTS/updated")
+	else
+		updated="未更新"
+	fi
+	list_date=$(read_meta "$PP_LISTS/listdate")
+
+	dnsmasq_running=false
+	main_dnsmasq_running && dnsmasq_running=true
+	include_ok=false
+	grep -qxF "conf-dir=$PP_DNSMASQ_DIR" "$PP_DNSMASQ_CONF" 2>/dev/null && include_ok=true
+	block_conf_ok=false
+	[ -f "$PP_DNSMASQ_DIR/10-block.conf" ] && block_conf_ok=true
+	raw_hook=false
+	iptables -t raw -C PREROUTING -i "$lan_if" -j PRIVACY_RAW >/dev/null 2>&1 && raw_hook=true
+	nat_hook=false
+	iptables -t nat -C PREROUTING -i "$lan_if" -j PRIVACY_DNS >/dev/null 2>&1 && nat_hook=true
+
+	firewall_ok=true
+	if { [ "$dot" = "true" ] || [ "$ipblock" = "true" ]; } && [ "$raw_hook" = "false" ]; then
+		firewall_ok=false
+	fi
+	if [ "$hijack" = "true" ] && [ "$nat_hook" = "false" ]; then
+		firewall_ok=false
+	fi
+	dns_ok=true
+	if [ "$dnsmasq_running" = "false" ] || [ "$include_ok" = "false" ] || [ "$block_conf_ok" = "false" ]; then
+		dns_ok=false
+	fi
+
+	jq -n \
+		--arg hostname "$hostname" \
+		--arg lan_ip "$lan_ip" \
+		--arg now "$now" \
+		--argjson uptime_now "$uptime_now" \
+		--argjson a_on "$a_on" \
+		--argjson b_on "$b_on" \
+		--argjson doh_on "$doh_on" \
+		--argjson stats_on "$stats_on" \
+		--argjson hijack "$hijack" \
+		--argjson dot "$dot" \
+		--argjson ipblock "$ipblock" \
+		--argjson privacy_on "$privacy_on" \
+		--argjson ads_auto "$ads_auto" \
+		--argjson adv_auto "$adv_auto" \
+		--argjson auto_video "$auto_video" \
+		--argjson auto_video_ttl "$auto_video_ttl" \
+		--arg lan_if "$lan_if" \
+		--argjson a_total "$a_total" \
+		--argjson b_total "$b_total" \
+		--argjson custom_total "$custom_total" \
+		--argjson allow_total "$allow_total" \
+		--argjson doh_total "$doh_total" \
+		--argjson ip_count "$ip_count" \
+		--argjson a_active "$a_active" \
+		--argjson b_active "$b_active" \
+		--argjson doh_active "$doh_active" \
+		--argjson ads_auto_total "$ads_auto_total" \
+		--argjson adv_auto_total "$adv_auto_total" \
+		--argjson ads_auto_ips_total "$ads_auto_ips_total" \
+		--argjson adv_auto_ips_total "$adv_auto_ips_total" \
+		--argjson ads_auto_ips6_total "$ads_auto_ips6_total" \
+		--argjson adv_auto_ips6_total "$adv_auto_ips6_total" \
+		--arg ads_auto_updated "$ads_auto_updated" \
+		--arg adv_auto_updated "$adv_auto_updated" \
+		--argjson ads_sources_count "$ads_sources_count" \
+		--argjson adv_sources "$adv_sources_json" \
+		--argjson auto_catalog "$catalog_json" \
+		--argjson auto_groups "$groups_json" \
+		--arg ad_profile "$ad_profile" \
+		--argjson ad_rules "$ad_rules_json" \
+		--argjson video_allow_count "$video_allow_count" \
+		--argjson video_devices "$video_devices_json" \
+		--argjson video_dns_ready "$video_dns_ready" \
+		--argjson mem_available "$mem_available" \
+		--argjson auto_mem_min "$auto_mem_min" \
+		--argjson blocked_total "$blocked_total" \
+		--arg updated "$updated" \
+		--arg list_date "$list_date" \
+		--argjson custom "$custom_json" \
+		--argjson allow "$allow_json" \
+		--argjson macs "$macs_json" \
+		--argjson iplist "$iplist_json" \
+		--argjson doh "$doh_json" \
+		--argjson stats "$stats_json" \
+		--argjson devices "$devices_json" \
+		--argjson dnsmasq_running "$dnsmasq_running" \
+		--argjson include_ok "$include_ok" \
+		--argjson block_conf_ok "$block_conf_ok" \
+		--argjson raw_hook "$raw_hook" \
+		--argjson nat_hook "$nat_hook" \
+		--argjson firewall_ok "$firewall_ok" \
+		--argjson dns_ok "$dns_ok" \
+		--argjson ai_on "$ai_on" \
+		--argjson ai_ads_total "$ai_ads_total" \
+		--argjson ai_custom_total "$ai_custom_total" \
+		--argjson ai_adv_total "$ai_adv_total" \
+		--argjson ai_state "$ai_state_json" \
+		--argjson next_q_epoch "$next_q_epoch" \
+		--argjson next_s_epoch "$next_s_epoch" \
+		'{
+			ok: true,
+			router: {
+				hostname: $hostname,
+				lan_ip: $lan_ip,
+				time: $now,
+				uptime_seconds: $uptime_now
+			},
+			config: {
+				a: $a_on,
+				b: $b_on,
+				doh: $doh_on,
+				stats: $stats_on,
+				dns_hijack: $hijack,
+				dot: $dot,
+				ip: $ipblock,
+				privacy: $privacy_on,
+				ads_auto: $ads_auto,
+				adv_auto: $adv_auto,
+				auto_video: $auto_video,
+				auto_video_ttl: $auto_video_ttl,
+				ad_profile: $ad_profile,
+				lan_if: $lan_if,
+				ai_update: $ai_on
+			},
+			lists: {
+				a_total: $a_total,
+				a_active: $a_active,
+				b_total: $b_total,
+				b_active: $b_active,
+				custom_total: $custom_total,
+				allow_total: $allow_total,
+				doh_total: $doh_total,
+				doh_active: $doh_active,
+				ip_count: $ip_count,
+				blocked_total: $blocked_total,
+				updated: $updated,
+				list_date: $list_date,
+				source: "https://bufanche.com/downloads/privacy-blocklist/",
+				guide: "https://bufanche.com/guides/openwrt-block-phone-telemetry/",
+				license: "GPL-3.0（第三方 HaGeZi 部分）"
+			},
+			custom: $custom,
+			allow: $allow,
+			macs: $macs,
+			iplist: $iplist,
+			doh: $doh,
+			auto: {
+				ads_on: $ads_auto,
+				adv_on: $adv_auto,
+				ads_total: $ads_auto_total,
+				adv_total: $adv_auto_total,
+				ads_ips_total: $ads_auto_ips_total,
+				adv_ips_total: $adv_auto_ips_total,
+				ads_ips6_total: $ads_auto_ips6_total,
+				adv_ips6_total: $adv_auto_ips6_total,
+				ads_updated: $ads_auto_updated,
+				adv_updated: $adv_auto_updated,
+				ads_sources_count: $ads_sources_count,
+				adv_sources: $adv_sources,
+				catalog: $auto_catalog,
+				groups: $auto_groups,
+				profile: $ad_profile,
+				ad_rules: $ad_rules,
+				video_allow_count: $video_allow_count,
+				auto_video_ttl: $auto_video_ttl,
+				video_devices: $video_devices,
+				video_dns_ready: $video_dns_ready,
+				mem_available: $mem_available,
+				auto_mem_min: $auto_mem_min
+			},
+			ai: (($ai_state // {}) + {
+				enabled: $ai_on,
+				ads_total: $ai_ads_total,
+				custom_total: $ai_custom_total,
+				adv_total: $ai_adv_total,
+				nextQuarterlyEpoch: $next_q_epoch,
+				nextSemiannualEpoch: $next_s_epoch
+			}),
+			stats: ($stats + { enabled: $stats_on }),
+			devices: $devices,
+			health: {
+				dnsmasq_running: $dnsmasq_running,
+				include_ok: $include_ok,
+				block_conf_ok: $block_conf_ok,
+				raw_hook: $raw_hook,
+				nat_hook: $nat_hook,
+				firewall_ok: $firewall_ok,
+				dns_ok: $dns_ok
+			}
+		}'
+}
+
+set_toggle() {
+	key="$1"
+	val="$2"
+	old=$(cfg_get "$key")
+	cfg_set "$key" "$val" || respond_error "500 Internal Server Error" "保存设置失败"
+	ok=1
+	case "$key" in
+		ENABLE_PRIVACY|ENABLE_A|ENABLE_B|ENABLE_DOH|ENABLE_ADS_AUTO|ENABLE_ADV_AUTO|ENABLE_STATS|ENABLE_AI_UPDATE)
+			/usr/lib/privacy-panel/apply-dns.sh >/tmp/privacy-panel-apply.log 2>&1 || ok=0
+			;;
+		DNS_HIJACK|BLOCK_DOT|BLOCK_IPS)
+			/usr/lib/privacy-panel/firewall.sh >/tmp/privacy-panel-apply.log 2>&1 || ok=0
+			;;
+	esac
+	if [ "$ok" = "0" ]; then
+		msg=$(cat /tmp/privacy-panel-apply.log 2>/dev/null)
+		cfg_set "$key" "$old" >/dev/null 2>&1
+		case "$key" in
+			ENABLE_PRIVACY|ENABLE_A|ENABLE_B|ENABLE_DOH|ENABLE_ADS_AUTO|ENABLE_ADV_AUTO|ENABLE_STATS|ENABLE_AI_UPDATE)
+				/usr/lib/privacy-panel/apply-dns.sh >/dev/null 2>&1
+				;;
+			DNS_HIJACK|BLOCK_DOT|BLOCK_IPS)
+				/usr/lib/privacy-panel/firewall.sh >/dev/null 2>&1
+				;;
+		esac
+		respond_error "500 Internal Server Error" "应用失败：$msg"
+	fi
+	json_response "200 OK" '{"ok":true}'
+}
+
+handle_login() {
+	parse_json_body
+	pw=$(printf '%s' "$BODY" | jq -r '.password // empty' 2>/dev/null)
+	[ -n "$pw" ] || respond_error "400 Bad Request" "请输入密码"
+	[ "${#pw}" -le 256 ] || respond_error "400 Bad Request" "密码过长"
+	if ! verify_password "$pw"; then
+		sleep 1
+		respond_error "401 Unauthorized" "密码错误"
+	fi
+	mkdir -p "$PP_SESSIONS" || respond_error "500 Internal Server Error" "无法创建会话目录"
+	chmod 700 "$PP_SESSIONS" 2>/dev/null
+	now=$(date +%s)
+	exp=$((now + 2592000))
+	for f in "$PP_SESSIONS"/*; do
+		[ -f "$f" ] || continue
+		e=$(cat "$f" 2>/dev/null)
+		case "$e" in
+			''|*[!0-9]*) rm -f "$f" ;;
+			*) [ "$e" -le "$now" ] && rm -f "$f" ;;
+		esac
+	done
+	tok=$(openssl rand -hex 32) || respond_error "500 Internal Server Error" "无法生成会话"
+	printf '%s\n' "$exp" > "$PP_SESSIONS/$tok" || respond_error "500 Internal Server Error" "无法保存会话"
+	chmod 600 "$PP_SESSIONS/$tok"
+	json_response "200 OK" '{"ok":true}' \
+		"Set-Cookie: pp_session=$tok; Path=/; Max-Age=2592000; HttpOnly; SameSite=Strict"
+}
+
+handle_logout() {
+	tok=$(session_token)
+	case "$tok" in
+		''|*[!0-9a-f]*) ;;
+		*) [ "${#tok}" -eq 64 ] && rm -f "$PP_SESSIONS/$tok" 2>/dev/null ;;
+	esac
+	ssid=$(printf '%s' "${HTTP_COOKIE:-}" | tr ';' '\n' |
+		sed -n 's/^[[:space:]]*sysauth_sso=\([0-9a-f][0-9a-f]*\)[[:space:]]*$/\1/p' |
+		head -n 1)
+	[ -n "$ssid" ] && ubus call session destroy "{\"ubus_rpc_session\":\"$ssid\"}" >/dev/null 2>&1
+	dom=$(cookie_domain)
+	sec=""
+	case "${HTTP_X_FORWARDED_PROTO:-}" in
+		https|HTTPS) sec="; Secure" ;;
+	esac
+	json_response "200 OK" '{"ok":true}' \
+		"Set-Cookie: pp_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict" \
+		"Set-Cookie: sysauth_sso=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict$sec$dom"
+}
+
+handle_set() {
+	parse_json_body
+	key=$(printf '%s' "$BODY" | jq -r '.key // empty' 2>/dev/null)
+	val=$(printf '%s' "$BODY" | jq -r '.value // empty' 2>/dev/null)
+	case "$key" in
+		ENABLE_PRIVACY|ENABLE_A|ENABLE_B|ENABLE_DOH|ENABLE_STATS|ENABLE_ADS_AUTO|ENABLE_ADV_AUTO|ENABLE_AI_UPDATE|AD_AUTO_VIDEO|DNS_HIJACK|BLOCK_DOT|BLOCK_IPS) ;;
+		*) respond_error "400 Bad Request" "无效设置" ;;
+	esac
+	case "$val" in
+		0|1) ;;
+		*) respond_error "400 Bad Request" "无效取值" ;;
+	esac
+	lock_panel || respond_error "503 Service Unavailable" "操作太频繁，请稍后重试"
+	set_toggle "$key" "$val"
+}
+
+domain_list_file() {
+	case "$1" in
+		custom) printf '%s' "$PP_DIR/custom.txt" ;;
+		allow) printf '%s' "$PP_DIR/allow.txt" ;;
+	esac
+}
+
+handle_domain_add() {
+	parse_json_body
+	kind=$(printf '%s' "$BODY" | jq -r '.kind // empty' 2>/dev/null)
+	case "$kind" in
+		custom|allow) ;;
+		*) respond_error "400 Bad Request" "无效的规则类型" ;;
+	esac
+	domain=$(printf '%s' "$BODY" | jq -r '.domain // empty' 2>/dev/null)
+	domain=$(normalize_domain "$domain")
+	valid_domain "$domain" || respond_error "400 Bad Request" "域名格式不正确"
+	file=$(domain_list_file "$kind")
+	lock_panel || respond_error "503 Service Unavailable" "操作太频繁，请稍后重试"
+	[ -f "$file" ] || : > "$file"
+	chmod 644 "$file" 2>/dev/null
+	if grep -Fxq -e "$domain" "$file"; then
+		json_response "200 OK" '{"ok":true,"duplicate":true}'
+	fi
+	count=$(wc -l < "$file" | tr -d ' ')
+	[ "$count" -lt 2000 ] || respond_error "400 Bad Request" "规则数量已达到上限"
+	backup=$(mktemp /tmp/privacy-panel-list.XXXXXX) || respond_error "500 Internal Server Error" "临时文件失败"
+	cp "$file" "$backup" || { rm -f "$backup"; respond_error "500 Internal Server Error" "备份失败"; }
+	if [ -s "$file" ] && [ -n "$(tail -c 1 "$file" 2>/dev/null)" ]; then
+		printf '\n' >> "$file"
+	fi
+	printf '%s\n' "$domain" >> "$file" || { cp "$backup" "$file"; rm -f "$backup"; respond_error "500 Internal Server Error" "写入失败"; }
+	if ! /usr/lib/privacy-panel/apply-dns.sh >/tmp/privacy-panel-apply.log 2>&1; then
+		msg=$(cat /tmp/privacy-panel-apply.log 2>/dev/null)
+		cp "$backup" "$file" 2>/dev/null
+		/usr/lib/privacy-panel/apply-dns.sh >/dev/null 2>&1
+		rm -f "$backup"
+		respond_error "500 Internal Server Error" "应用失败：$msg"
+	fi
+	rm -f "$backup"
+	json_response "200 OK" '{"ok":true}'
+}
+
+handle_domain_remove() {
+	parse_json_body
+	kind=$(printf '%s' "$BODY" | jq -r '.kind // empty' 2>/dev/null)
+	case "$kind" in
+		custom|allow) ;;
+		*) respond_error "400 Bad Request" "无效的规则类型" ;;
+	esac
+	domain=$(printf '%s' "$BODY" | jq -r '.domain // empty' 2>/dev/null)
+	domain=$(normalize_domain "$domain")
+	valid_domain "$domain" || respond_error "400 Bad Request" "域名格式不正确"
+	file=$(domain_list_file "$kind")
+	lock_panel || respond_error "503 Service Unavailable" "操作太频繁，请稍后重试"
+	if [ ! -f "$file" ] || ! grep -Fxq -e "$domain" "$file"; then
+		respond_error "404 Not Found" "规则不存在"
+	fi
+	backup=$(mktemp /tmp/privacy-panel-list.XXXXXX) || respond_error "500 Internal Server Error" "临时文件失败"
+	cp "$file" "$backup" || { rm -f "$backup"; respond_error "500 Internal Server Error" "备份失败"; }
+	newfile=$(mktemp /tmp/privacy-panel-list.XXXXXX) || { rm -f "$backup"; respond_error "500 Internal Server Error" "临时文件失败"; }
+	grep -Fxv -e "$domain" "$file" > "$newfile"
+	cat "$newfile" > "$file"
+	rm -f "$newfile"
+	if ! /usr/lib/privacy-panel/apply-dns.sh >/tmp/privacy-panel-apply.log 2>&1; then
+		msg=$(cat /tmp/privacy-panel-apply.log 2>/dev/null)
+		cp "$backup" "$file" 2>/dev/null
+		/usr/lib/privacy-panel/apply-dns.sh >/dev/null 2>&1
+		rm -f "$backup"
+		respond_error "500 Internal Server Error" "应用失败：$msg"
+	fi
+	rm -f "$backup"
+	json_response "200 OK" '{"ok":true}'
+}
+
+handle_macs_set() {
+	parse_json_body
+	macs=$(printf '%s' "$BODY" | jq -r '.macs // [] | .[]?' 2>/dev/null)
+	tmpfile=$(mktemp /tmp/privacy-panel-macs.XXXXXX) || respond_error "500 Internal Server Error" "临时文件失败"
+	n=0
+	for m in $macs; do
+		m=$(normalize_mac "$m")
+		valid_mac "$m" || { rm -f "$tmpfile"; respond_error "400 Bad Request" "MAC 地址格式不正确"; }
+		printf '%s\n' "$m" >> "$tmpfile"
+		n=$((n + 1))
+		if [ "$n" -gt 100 ]; then
+			rm -f "$tmpfile"
+			respond_error "400 Bad Request" "设备数量过多"
+		fi
+	done
+	LC_ALL=C sort -u "$tmpfile" > "$tmpfile.sorted" || { rm -f "$tmpfile" "$tmpfile.sorted"; respond_error "500 Internal Server Error" "设备列表排序失败"; }
+	mv "$tmpfile.sorted" "$tmpfile" || { rm -f "$tmpfile" "$tmpfile.sorted"; respond_error "500 Internal Server Error" "设备列表排序失败"; }
+	lock_panel || { rm -f "$tmpfile"; respond_error "503 Service Unavailable" "操作太频繁，请稍后重试"; }
+	old=$(mktemp /tmp/privacy-panel-macs-old.XXXXXX) || { rm -f "$tmpfile"; respond_error "500 Internal Server Error" "临时文件失败"; }
+	if [ -f "$PP_DIR/macs.txt" ]; then
+		cp "$PP_DIR/macs.txt" "$old"
+	else
+		: > "$old"
+	fi
+	cp "$tmpfile" "$PP_DIR/macs.txt" || { rm -f "$tmpfile" "$old"; respond_error "500 Internal Server Error" "保存设备列表失败"; }
+	chmod 644 "$PP_DIR/macs.txt" 2>/dev/null
+	rm -f "$tmpfile"
+	if ! /usr/lib/privacy-panel/firewall.sh >/tmp/privacy-panel-apply.log 2>&1; then
+		msg=$(cat /tmp/privacy-panel-apply.log 2>/dev/null)
+		cp "$old" "$PP_DIR/macs.txt" 2>/dev/null
+		/usr/lib/privacy-panel/firewall.sh >/dev/null 2>&1
+		rm -f "$old"
+		respond_error "500 Internal Server Error" "应用失败：$msg"
+	fi
+	rm -f "$old"
+	json_response "200 OK" '{"ok":true}'
+}
+
+handle_update_lists() {
+	lock_panel || respond_error "503 Service Unavailable" "操作太频繁，请稍后重试"
+	msg=$(/usr/lib/privacy-panel/update-lists.sh 2>&1)
+	rc=$?
+	if [ "$rc" != "0" ]; then
+		respond_error "502 Bad Gateway" "更新清单失败：$msg"
+	fi
+	if ! /usr/lib/privacy-panel/apply-dns.sh >/tmp/privacy-panel-apply.log 2>&1; then
+		msg=$(cat /tmp/privacy-panel-apply.log 2>/dev/null)
+		respond_error "500 Internal Server Error" "清单已下载，但应用 DNS 规则失败：$msg"
+	fi
+	if ! /usr/lib/privacy-panel/firewall.sh >/tmp/privacy-panel-apply.log 2>&1; then
+		msg=$(cat /tmp/privacy-panel-apply.log 2>/dev/null)
+		respond_error "500 Internal Server Error" "清单已下载，但应用防火墙规则失败：$msg"
+	fi
+	json_response "200 OK" '{"ok":true}'
+}
+
+handle_reapply() {
+	lock_panel || respond_error "503 Service Unavailable" "操作太频繁，请稍后重试"
+	if ! /usr/lib/privacy-panel/apply-dns.sh >/tmp/privacy-panel-apply.log 2>&1; then
+		msg=$(cat /tmp/privacy-panel-apply.log 2>/dev/null)
+		respond_error "500 Internal Server Error" "应用 DNS 规则失败：$msg"
+	fi
+	if ! /usr/lib/privacy-panel/firewall.sh >/tmp/privacy-panel-apply.log 2>&1; then
+		msg=$(cat /tmp/privacy-panel-apply.log 2>/dev/null)
+		respond_error "500 Internal Server Error" "应用防火墙规则失败：$msg"
+	fi
+	json_response "200 OK" '{"ok":true}'
+}
+
+handle_clear_logs() {
+	lock_panel || respond_error "503 Service Unavailable" "操作太频繁，请稍后重试"
+	if [ -e "$PP_LOG" ] || [ -L "$PP_LOG" ]; then
+		: > "$PP_LOG" || respond_error "500 Internal Server Error" "清理日志失败"
+		chown dnsmasq:dnsmasq "$PP_LOG" 2>/dev/null
+		chmod 640 "$PP_LOG" 2>/dev/null
+	fi
+	json_response "200 OK" '{"ok":true}'
+}
+
+handle_auto_sources_set() {
+	parse_json_body
+	raw=$(mktemp /tmp/privacy-panel-sources.XXXXXX) || respond_error "500 Internal Server Error" "临时文件失败"
+	out=$(mktemp /tmp/privacy-panel-sources.XXXXXX) || { rm -f "$raw"; respond_error "500 Internal Server Error" "临时文件失败"; }
+	printf '%s' "$BODY" | jq -r '.sources // [] | .[]?' > "$raw" 2>/dev/null || { rm -f "$raw" "$out"; respond_error "400 Bad Request" "请求格式错误"; }
+	n=0
+	: > "$out"
+	while IFS= read -r u; do
+		u=$(printf '%s' "$u" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+		[ -n "$u" ] || continue
+		if ! valid_source_url "$u"; then
+			rm -f "$raw" "$out"
+			respond_error "400 Bad Request" "仅支持 HTTPS 公共域名列表 URL：$u"
+		fi
+		printf '%s\n' "$u" >> "$out"
+		n=$((n + 1))
+		if [ "$n" -gt 20 ]; then
+			rm -f "$raw" "$out"
+			respond_error "400 Bad Request" "高级源最多 20 个"
+		fi
+	done < "$raw"
+	rm -f "$raw"
+	lock_panel || { rm -f "$out"; respond_error "503 Service Unavailable" "操作太频繁，请稍后重试"; }
+	cp "$out" "$PP_ADV_SOURCES" || { rm -f "$out"; respond_error "500 Internal Server Error" "保存高级源失败"; }
+	rm -f "$out"
+	chmod 644 "$PP_ADV_SOURCES" 2>/dev/null
+	# Force the next automatic refresh to use the new source set.
+	rm -f "$PP_AUTO_DIR/adv.stamp" "$PP_AUTO_DIR/adv.try" 2>/dev/null
+	json_response "200 OK" '{"ok":true}'
+}
+
+ensure_auto_groups() {
+	if [ ! -s "$PP_AUTO_GROUPS" ]; then
+		cp "$PP_AUTO_GROUPS_DEFAULT" "$PP_AUTO_GROUPS" || return 1
+		chmod 644 "$PP_AUTO_GROUPS" 2>/dev/null
+	fi
+	jq -e '.categories.ads.groups and .categories.adv.groups' "$PP_AUTO_GROUPS" >/dev/null 2>&1
+}
+
+valid_auto_source_ref() {
+	ref="$1"
+	case "$ref" in
+		fixed:anti-ad|fixed:oisd-small|fixed:oisd-big)
+			return 0 ;;
+		url:*)
+			u="${ref#url:}"
+			valid_source_url "$u" ;;
+		catalog:*)
+			rest="${ref#catalog:}"
+			repo="${rest%%:*}"
+			variant="${rest#*:}"
+			[ "$repo" != "$rest" ] && [ -n "$variant" ] || return 1
+			[ -r "$PP_AUTO_CATALOG" ] || return 1
+			jq -e --arg r "$repo" --arg v "$variant" \
+				'any(.repos[]; .id == $r and .eligible and any(.variants[]; .id == $v))' \
+				"$PP_AUTO_CATALOG" >/dev/null 2>&1 ;;
+		*)
+			return 1 ;;
+	esac
+}
+
+handle_auto_category_set() {
+	parse_json_body
+	category=$(printf '%s' "$BODY" | jq -r '.category // empty' 2>/dev/null)
+	mode=$(printf '%s' "$BODY" | jq -r '.mode // empty' 2>/dev/null)
+	active=$(printf '%s' "$BODY" | jq -r '.active_group // empty' 2>/dev/null)
+	auto_top=$(printf '%s' "$BODY" | jq -r '.auto_top // 1' 2>/dev/null)
+	include_ip=$(printf '%s' "$BODY" | jq -r 'if (.auto_include_ip // false) then "true" else "false" end' 2>/dev/null)
+	case "$category" in ads|adv) ;; *) respond_error "400 Bad Request" "分类不正确" ;; esac
+	case "$mode" in manual|auto) ;; *) respond_error "400 Bad Request" "模式不正确" ;; esac
+	case "$auto_top" in ''|*[!0-9]*) auto_top=1 ;; esac
+	[ "$auto_top" -ge 1 ] || auto_top=1
+	[ "$auto_top" -le 10 ] || auto_top=10
+	ensure_auto_groups || respond_error "500 Internal Server Error" "分组配置不可用"
+	if [ "$mode" = "manual" ]; then
+		[ -n "$active" ] || respond_error "400 Bad Request" "请选择分组"
+		jq -e --arg c "$category" --arg g "$active" 'any(.categories[$c].groups[]; .id == $g)' "$PP_AUTO_GROUPS" >/dev/null 2>&1 || respond_error "400 Bad Request" "分组不存在"
+	fi
+	lock_panel || respond_error "503 Service Unavailable" "操作太频繁，请稍后重试"
+	tmp=$(mktemp /tmp/privacy-panel-groups.XXXXXX) || respond_error "500 Internal Server Error" "临时文件失败"
+	jq --arg c "$category" --arg mode "$mode" --argjson n "$auto_top" --argjson ip "$include_ip" --arg g "$active" '
+		.categories[$c].mode = $mode
+		| .categories[$c].auto_top = $n
+		| .categories[$c].auto_include_ip = $ip
+		| (if $g != "" then .categories[$c].active_group = $g else . end)
+	' "$PP_AUTO_GROUPS" > "$tmp" || { rm -f "$tmp"; respond_error "500 Internal Server Error" "保存分组配置失败"; }
+	mv "$tmp" "$PP_AUTO_GROUPS" || { rm -f "$tmp"; respond_error "500 Internal Server Error" "保存分组配置失败"; }
+	chmod 644 "$PP_AUTO_GROUPS" 2>/dev/null
+	rm -f "$PP_AUTO_DIR/$category.stamp" "$PP_AUTO_DIR/$category.try" 2>/dev/null
+	json_response "200 OK" '{"ok":true}'
+}
+
+handle_auto_group_save() {
+	parse_json_body
+	category=$(printf '%s' "$BODY" | jq -r '.category // empty' 2>/dev/null)
+	id=$(printf '%s' "$BODY" | jq -r '.id // empty' 2>/dev/null)
+	name=$(printf '%s' "$BODY" | jq -r '.name // empty' 2>/dev/null)
+	description=$(printf '%s' "$BODY" | jq -r '.description // empty' 2>/dev/null)
+	sources_json=$(printf '%s' "$BODY" | jq -c '.sources // []' 2>/dev/null)
+	case "$category" in ads|adv) ;; *) respond_error "400 Bad Request" "分类不正确" ;; esac
+	[ -n "$name" ] || respond_error "400 Bad Request" "请填写分组名称"
+	[ "${#name}" -le 80 ] || respond_error "400 Bad Request" "分组名称过长"
+	printf '%s' "$name" | grep -q '[[:cntrl:]]' && respond_error "400 Bad Request" "分组名称含控制字符"
+	[ "${#description}" -le 300 ] || respond_error "400 Bad Request" "分组说明过长"
+	printf '%s' "$description" | grep -q '[[:cntrl:]]' && respond_error "400 Bad Request" "分组说明含控制字符"
+	[ -n "$sources_json" ] || respond_error "400 Bad Request" "来源格式错误"
+	sources_json=$(printf '%s' "$sources_json" | jq -c 'if type == "array" then (reduce .[] as $s ([]; if index($s) then . else . + [$s] end)) else [] end' 2>/dev/null)
+	[ -n "$sources_json" ] || respond_error "400 Bad Request" "来源格式错误"
+	printf '%s' "$sources_json" | jq -e 'length > 0' >/dev/null 2>&1 || respond_error "400 Bad Request" "请至少选择一个来源"
+	ensure_auto_groups || respond_error "500 Internal Server Error" "分组配置不可用"
+	if [ -n "$id" ]; then
+		case "$id" in
+			*[!a-zA-Z0-9_-]*|'') respond_error "400 Bad Request" "分组 ID 不正确" ;;
+		esac
+	else
+		id="custom-$(openssl rand -hex 4)"
+	fi
+	srefs=$(mktemp /tmp/privacy-panel-refs.XXXXXX) || respond_error "500 Internal Server Error" "临时文件失败"
+	printf '%s' "$sources_json" | jq -r '.[]' > "$srefs" 2>/dev/null || { rm -f "$srefs"; respond_error "400 Bad Request" "来源格式错误"; }
+	n=0
+	while IFS= read -r ref; do
+		[ -n "$ref" ] || continue
+		n=$((n + 1))
+		if [ "$n" -gt 30 ]; then
+			rm -f "$srefs"
+			respond_error "400 Bad Request" "单个分组最多 30 个来源"
+		fi
+		if ! valid_auto_source_ref "$ref"; then
+			rm -f "$srefs"
+			respond_error "400 Bad Request" "来源不存在或已过期：$ref"
+		fi
+	done < "$srefs"
+	rm -f "$srefs"
+	lock_panel || respond_error "503 Service Unavailable" "操作太频繁，请稍后重试"
+	tmp=$(mktemp /tmp/privacy-panel-groups.XXXXXX) || respond_error "500 Internal Server Error" "临时文件失败"
+	jq --arg c "$category" --arg id "$id" --arg name "$name" --arg desc "$description" --argjson sources "$sources_json" '
+		if any(.categories[$c].groups[]; .id == $id) then
+			.categories[$c].groups |= map(if .id == $id then .name = $name | .description = $desc | .sources = $sources else . end)
+		else
+			.categories[$c].groups += [{id:$id, name:$name, description:$desc, sources:$sources, builtin:false}]
+		end
+	' "$PP_AUTO_GROUPS" > "$tmp" || { rm -f "$tmp"; respond_error "500 Internal Server Error" "保存分组失败"; }
+	mv "$tmp" "$PP_AUTO_GROUPS" || { rm -f "$tmp"; respond_error "500 Internal Server Error" "保存分组失败"; }
+	chmod 644 "$PP_AUTO_GROUPS" 2>/dev/null
+	rm -f "$PP_AUTO_DIR/$category.stamp" "$PP_AUTO_DIR/$category.try" 2>/dev/null
+	json_response "200 OK" "{\"ok\":true,\"id\":\"$id\"}"
+}
+
+handle_auto_group_delete() {
+	parse_json_body
+	category=$(printf '%s' "$BODY" | jq -r '.category // empty' 2>/dev/null)
+	id=$(printf '%s' "$BODY" | jq -r '.id // empty' 2>/dev/null)
+	case "$category" in ads|adv) ;; *) respond_error "400 Bad Request" "分类不正确" ;; esac
+	[ -n "$id" ] || respond_error "400 Bad Request" "缺少分组"
+	ensure_auto_groups || respond_error "500 Internal Server Error" "分组配置不可用"
+	builtin=$(jq -r --arg c "$category" --arg id "$id" '.categories[$c].groups[]? | select(.id == $id) | .builtin // false' "$PP_AUTO_GROUPS" 2>/dev/null)
+	[ -n "$builtin" ] || respond_error "400 Bad Request" "分组不存在"
+	[ "$builtin" != "true" ] || respond_error "400 Bad Request" "内置分组不能删除"
+	lock_panel || respond_error "503 Service Unavailable" "操作太频繁，请稍后重试"
+	tmp=$(mktemp /tmp/privacy-panel-groups.XXXXXX) || respond_error "500 Internal Server Error" "临时文件失败"
+	jq --arg c "$category" --arg id "$id" '
+		.categories[$c].groups |= map(select(.id != $id))
+		| if .categories[$c].active_group == $id then .categories[$c].active_group = "recommended" else . end
+	' "$PP_AUTO_GROUPS" > "$tmp" || { rm -f "$tmp"; respond_error "500 Internal Server Error" "删除分组失败"; }
+	mv "$tmp" "$PP_AUTO_GROUPS" || { rm -f "$tmp"; respond_error "500 Internal Server Error" "删除分组失败"; }
+	chmod 644 "$PP_AUTO_GROUPS" 2>/dev/null
+	rm -f "$PP_AUTO_DIR/$category.stamp" "$PP_AUTO_DIR/$category.try" 2>/dev/null
+	json_response "200 OK" '{"ok":true}'
+}
+
+handle_auto_catalog_refresh() {
+	lock_panel || respond_error "503 Service Unavailable" "操作太频繁，请稍后重试"
+	/usr/lib/privacy-panel/refresh-auto-catalog.sh >/tmp/privacy-panel-catalog.log 2>&1
+	if [ "$?" != "0" ]; then
+		respond_error "502 Bad Gateway" "GitHub 榜单刷新失败，请稍后重试"
+	fi
+	json_response "200 OK" '{"ok":true}'
+}
+
+ensure_ad_rules() {
+	if [ ! -s "$PP_AD_RULES" ]; then
+		cp "$PP_AD_RULES_DEFAULT" "$PP_AD_RULES" || return 1
+		chmod 644 "$PP_AD_RULES" 2>/dev/null
+	fi
+	jq -e '.daily and .video' "$PP_AD_RULES" >/dev/null 2>&1 || return 1
+	tmp=$(mktemp /tmp/privacy-panel-adrules-migrate.XXXXXX) || return 1
+	jq '
+		def base: {domain_allow:[],domain_block:[],ip_allow:[],ip_block:[],ip6_allow:[],ip6_block:[]};
+		.daily = (base + (.daily // {}))
+		| .video = (base + (.video // {}))
+	' "$PP_AD_RULES" > "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
+	if ! cmp -s "$tmp" "$PP_AD_RULES"; then
+		mv "$tmp" "$PP_AD_RULES" || { rm -f "$tmp"; return 1; }
+		chmod 644 "$PP_AD_RULES" 2>/dev/null
+	else
+		rm -f "$tmp"
+	fi
+	return 0
+}
+
+apply_ad_networking() {
+	/usr/lib/privacy-panel/apply-dns.sh >/tmp/privacy-panel-apply.log 2>&1 || return 1
+	/usr/lib/privacy-panel/firewall.sh >/tmp/privacy-panel-firewall.log 2>&1 || return 1
+	return 0
+}
+
+handle_ad_profile_set() {
+	parse_json_body
+	profile=$(printf '%s' "$BODY" | jq -r '.profile // empty' 2>/dev/null)
+	case "$profile" in daily|video) ;; *) respond_error "400 Bad Request" "广告模式不正确" ;; esac
+	ensure_ad_rules || respond_error "500 Internal Server Error" "广告规则配置不可用"
+	lock_panel || respond_error "503 Service Unavailable" "操作太频繁，请稍后重试"
+	cfg_set AD_PROFILE "$profile" || respond_error "500 Internal Server Error" "保存广告模式失败"
+	if ! apply_ad_networking; then
+		respond_error "502 Bad Gateway" "应用广告模式失败，请查看日志"
+	fi
+	json_response "200 OK" '{"ok":true}'
+}
+
+handle_ad_rule_add() {
+	parse_json_body
+	profile=$(printf '%s' "$BODY" | jq -r '.profile // empty' 2>/dev/null)
+	action=$(printf '%s' "$BODY" | jq -r '.action // empty' 2>/dev/null)
+	kind=$(printf '%s' "$BODY" | jq -r '.type // empty' 2>/dev/null)
+	value=$(printf '%s' "$BODY" | jq -r '.value // empty' 2>/dev/null)
+	case "$profile" in daily|video) ;; *) respond_error "400 Bad Request" "规则模式不正确" ;; esac
+	case "$action" in allow|block) ;; *) respond_error "400 Bad Request" "动作不正确" ;; esac
+	value=$(printf '%s' "$value" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+	case "$kind" in
+		domain)
+			value=$(normalize_domain "$value")
+			valid_domain "$value" || respond_error "400 Bad Request" "广告域名格式不正确" ;;
+		ip)
+			is_public_ipv4 "$value" || respond_error "400 Bad Request" "仅支持公网 IPv4" ;;
+		ip6)
+			value=$(printf '%s' "$value" | tr 'A-F' 'a-f')
+			is_public_ipv6 "$value" || respond_error "400 Bad Request" "仅支持公网 IPv6" ;;
+		*) respond_error "400 Bad Request" "规则类型不正确" ;;
+	esac
+	ensure_ad_rules || respond_error "500 Internal Server Error" "广告规则配置不可用"
+	lock_panel || respond_error "503 Service Unavailable" "操作太频繁，请稍后重试"
+	tmp=$(mktemp /tmp/privacy-panel-adrules.XXXXXX) || respond_error "500 Internal Server Error" "临时文件失败"
+	key="${kind}_${action}"
+	opp="${kind}_$( [ "$action" = allow ] && echo block || echo allow )"
+	jq --arg p "$profile" --arg k "$key" --arg o "$opp" --arg v "$value" '
+		.[$p] |= ((.[$p] // {}) + {domain_allow:[],domain_block:[],ip_allow:[],ip_block:[],ip6_allow:[],ip6_block:[]})
+		| .[$p][$k] = ((.[$p][$k] // []) + [$v] | unique | .[-1000:])
+		| .[$p][$o] = ((.[$p][$o] // []) - [$v])
+	' "$PP_AD_RULES" > "$tmp" || { rm -f "$tmp"; respond_error "500 Internal Server Error" "保存规则失败"; }
+	mv "$tmp" "$PP_AD_RULES" || { rm -f "$tmp"; respond_error "500 Internal Server Error" "保存规则失败"; }
+	chmod 644 "$PP_AD_RULES" 2>/dev/null
+	if ! apply_ad_networking; then
+		respond_error "502 Bad Gateway" "广告规则已保存，但应用失败，请查看日志"
+	fi
+	json_response "200 OK" '{"ok":true}'
+}
+
+handle_ad_rule_remove() {
+	parse_json_body
+	profile=$(printf '%s' "$BODY" | jq -r '.profile // empty' 2>/dev/null)
+	action=$(printf '%s' "$BODY" | jq -r '.action // empty' 2>/dev/null)
+	kind=$(printf '%s' "$BODY" | jq -r '.type // empty' 2>/dev/null)
+	value=$(printf '%s' "$BODY" | jq -r '.value // empty' 2>/dev/null)
+	case "$profile" in daily|video) ;; *) respond_error "400 Bad Request" "规则模式不正确" ;; esac
+	case "$action" in allow|block) ;; *) respond_error "400 Bad Request" "动作不正确" ;; esac
+	case "$kind" in domain|ip|ip6) ;; *) respond_error "400 Bad Request" "规则类型不正确" ;; esac
+	value=$(printf '%s' "$value" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+	ensure_ad_rules || respond_error "500 Internal Server Error" "广告规则配置不可用"
+	lock_panel || respond_error "503 Service Unavailable" "操作太频繁，请稍后重试"
+	tmp=$(mktemp /tmp/privacy-panel-adrules.XXXXXX) || respond_error "500 Internal Server Error" "临时文件失败"
+	key="${kind}_${action}"
+	jq --arg p "$profile" --arg k "$key" --arg v "$value" '
+		.[$p][$k] = ((.[$p][$k] // []) - [$v])
+	' "$PP_AD_RULES" > "$tmp" || { rm -f "$tmp"; respond_error "500 Internal Server Error" "删除规则失败"; }
+	mv "$tmp" "$PP_AD_RULES" || { rm -f "$tmp"; respond_error "500 Internal Server Error" "删除规则失败"; }
+	chmod 644 "$PP_AD_RULES" 2>/dev/null
+	if ! apply_ad_networking; then
+		respond_error "502 Bad Gateway" "广告规则已删除，但应用失败，请查看日志"
+	fi
+	json_response "200 OK" '{"ok":true}'
+}
+
+handle_update_auto() {
+	lock_panel || respond_error "503 Service Unavailable" "操作太频繁，请稍后重试"
+	/usr/lib/privacy-panel/update-auto-lists.sh --force >/tmp/privacy-panel-apply.log 2>&1
+	rc=$?
+	if [ "$rc" = "3" ]; then
+		mem_min=$(cfg_get AUTO_UPDATE_MEM_MIN)
+		case "$mem_min" in ''|*[!0-9]*) mem_min=300 ;; esac
+		respond_error "503 Service Unavailable" "路由器内存不足（需至少 ${mem_min}MB 可用），自动更新已暂缓"
+	fi
+	if [ "$rc" != "0" ]; then
+		last_err=$(tail -n 1 /tmp/privacy-panel-auto.log 2>/dev/null | sed 's/^[0-9-]* [0-9:]* *//')
+		respond_error "502 Bad Gateway" "自动更新失败${last_err:+：$last_err}（详见 /tmp/privacy-panel-auto.log）"
+	fi
+	json_response "200 OK" '{"ok":true}'
+}
+
+handle_ai_run() {
+	parse_json_body
+	mode=$(printf '%s' "$BODY" | jq -r '.mode // empty' 2>/dev/null)
+	case "$mode" in
+		quarterly|semiannual) ;;
+		*) respond_error "400 Bad Request" "AI 任务模式不正确" ;;
+	esac
+	if ! flock -n "$PP_AI_LOCK" true 2>/dev/null; then
+		respond_error "409 Conflict" "已有 AI 任务正在运行，请稍后重试"
+	fi
+	mkdir -p "$PP_AI_DIR" "$PP_AI_REPORTS" 2>/dev/null
+	nohup /usr/lib/privacy-panel/ai-run.sh "$mode" manual </dev/null >> /tmp/privacy-panel-ai.log 2>&1 &
+	json_response "200 OK" '{"ok":true,"started":true,"mode":"'"$mode"'"}'
+}
+
+handle_lookup() {
+	parse_json_body
+	domain=$(printf '%s' "$BODY" | jq -r '.domain // empty' 2>/dev/null)
+	domain=$(normalize_domain "$domain")
+	valid_domain "$domain" || respond_error "400 Bad Request" "域名格式不正确"
+	in_a=false
+	[ -r "$PP_LISTS/A.txt" ] && grep -Fxq -e "$domain" "$PP_LISTS/A.txt" && in_a=true
+	in_b=false
+	[ -r "$PP_LISTS/B.txt" ] && grep -Fxq -e "$domain" "$PP_LISTS/B.txt" && in_b=true
+	in_custom=false
+	[ -r "$PP_DIR/custom.txt" ] && grep -Fxq -e "$domain" "$PP_DIR/custom.txt" && in_custom=true
+	in_allow=false
+	[ -r "$PP_DIR/allow.txt" ] && grep -Fxq -e "$domain" "$PP_DIR/allow.txt" && in_allow=true
+	in_doh=false
+	[ -r "$PP_DOH" ] && grep -Fxq -e "$domain" "$PP_DOH" && in_doh=true
+	in_ai_ads=false
+	[ -r "$PP_AI_ADS" ] && grep -Fxq -e "$domain" "$PP_AI_ADS" && in_ai_ads=true
+	in_ai_custom=false
+	[ -r "$PP_AI_CUSTOM" ] && grep -Fxq -e "$domain" "$PP_AI_CUSTOM" && in_ai_custom=true
+	in_ai_adv=false
+	[ -r "$PP_AI_ADV" ] && grep -Fxq -e "$domain" "$PP_AI_ADV" && in_ai_adv=true
+	lookup_json=$(/usr/lib/privacy-panel/lookup.sh "$domain" 2>/dev/null)
+	case "$lookup_json" in
+		'{'*) ;;
+		*) lookup_json='{"status":"error","answers":[]}' ;;
+	esac
+	body=$(jq -n \
+		--arg domain "$domain" \
+		--argjson in_a "$in_a" \
+		--argjson in_b "$in_b" \
+		--argjson in_custom "$in_custom" \
+		--argjson in_allow "$in_allow" \
+		--argjson in_doh "$in_doh" \
+		--argjson in_ai_ads "$in_ai_ads" \
+		--argjson in_ai_custom "$in_ai_custom" \
+		--argjson in_ai_adv "$in_ai_adv" \
+		--argjson lookup "$lookup_json" \
+		'{
+			domain: $domain,
+			exact: {
+				a: $in_a,
+				b: $in_b,
+				custom: $in_custom,
+				allow: $in_allow,
+				doh: $in_doh,
+				ai_ads: $in_ai_ads,
+				ai_custom: $in_ai_custom,
+				ai_adv: $in_ai_adv
+			},
+			lookup: $lookup
+		}')
+	json_response "200 OK" "$body"
+}
+
+handle_change_password() {
+	parse_json_body
+	oldpw=$(printf '%s' "$BODY" | jq -r '.old // empty' 2>/dev/null)
+	newpw=$(printf '%s' "$BODY" | jq -r '.new // empty' 2>/dev/null)
+	[ -n "$oldpw" ] || respond_error "400 Bad Request" "请输入当前密码"
+	[ -n "$newpw" ] || respond_error "400 Bad Request" "请输入新密码"
+	[ "${#newpw}" -ge 8 ] || respond_error "400 Bad Request" "新密码至少 8 位"
+	[ "${#newpw}" -le 256 ] || respond_error "400 Bad Request" "新密码过长"
+	if printf '%s' "$newpw" | grep -q '[[:cntrl:]]'; then
+		respond_error "400 Bad Request" "新密码不能包含控制字符"
+	fi
+	verify_password "$oldpw" || respond_error "400 Bad Request" "当前密码错误"
+	set_password "$newpw" || respond_error "500 Internal Server Error" "保存密码失败"
+	rm -f "$PP_SESSIONS"/* 2>/dev/null
+	json_response "200 OK" '{"ok":true,"relogin":true}' \
+		"Set-Cookie: pp_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"
+}
+
+case "$action" in
+	login)
+		require_post
+		handle_login
+		;;
+	logout)
+		require_post
+		handle_logout
+		;;
+	status)
+		[ "$method" = "GET" ] || respond_error "405 Method Not Allowed" "请求方法不允许"
+		require_auth
+		json_response "200 OK" "$(build_status_json)"
+		;;
+	set)
+		require_post
+		require_auth
+		handle_set
+		;;
+	domain_add)
+		require_post
+		require_auth
+		handle_domain_add
+		;;
+	domain_remove)
+		require_post
+		require_auth
+		handle_domain_remove
+		;;
+	macs_set)
+		require_post
+		require_auth
+		handle_macs_set
+		;;
+	update_lists)
+		require_post
+		require_auth
+		handle_update_lists
+		;;
+	reapply)
+		require_post
+		require_auth
+		handle_reapply
+		;;
+	clear_logs)
+		require_post
+		require_auth
+		handle_clear_logs
+		;;
+	auto_sources_set)
+		require_post
+		require_auth
+		handle_auto_sources_set
+		;;
+	auto_category_set)
+		require_post
+		require_auth
+		handle_auto_category_set
+		;;
+	auto_group_save)
+		require_post
+		require_auth
+		handle_auto_group_save
+		;;
+	auto_group_delete)
+		require_post
+		require_auth
+		handle_auto_group_delete
+		;;
+	auto_catalog_refresh)
+		require_post
+		require_auth
+		handle_auto_catalog_refresh
+		;;
+	ad_profile_set)
+		require_post
+		require_auth
+		handle_ad_profile_set
+		;;
+	ad_rule_add)
+		require_post
+		require_auth
+		handle_ad_rule_add
+		;;
+	ad_rule_remove)
+		require_post
+		require_auth
+		handle_ad_rule_remove
+		;;
+	update_auto)
+		require_post
+		require_auth
+		handle_update_auto
+		;;
+	ai_run)
+		require_post
+		require_auth
+		handle_ai_run
+		;;
+	lookup)
+		require_post
+		require_auth
+		handle_lookup
+		;;
+	change_password)
+		require_post
+		require_auth
+		handle_change_password
+		;;
+	*)
+		respond_error "404 Not Found" "未知操作"
+		;;
+esac

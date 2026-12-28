@@ -1,0 +1,13 @@
+#!/bin/sh
+# X55 (21f5:1101) 插入时绑定 option 串口驱动，并拉起拨号
+case "$PRODUCT" in
+21f5/1101/*)
+	if [ "$ACTION" = "add" ]; then
+		[ -d /sys/bus/usb-serial/drivers/option1 ] && \
+			echo "21f5 1101" > /sys/bus/usb-serial/drivers/option1/new_id 2>/dev/null
+		sleep 2
+		/etc/init.d/x55-dial restart >/dev/null 2>&1
+		ifup Wan5G >/dev/null 2>&1
+	fi
+	;;
+esac

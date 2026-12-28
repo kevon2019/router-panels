@@ -1,0 +1,12 @@
+#!/bin/sh /etc/rc.common
+# 开机第一时间隔离 05c6:9063 5G 模组，避免其 USB 重枚举拖慢同 hub 的 USB SSD
+START=00
+STOP=01
+
+start() {
+	/usr/sbin/5g-quarantine.sh
+}
+
+stop() {
+	:
+}

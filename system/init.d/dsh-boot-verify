@@ -1,0 +1,12 @@
+#!/bin/sh /etc/rc.common
+# Run the DSH boot verification once per boot, from boot-orchestrator defer.list
+START=99
+
+start() {
+	/usr/bin/dsh-boot-verify.sh
+	return 0
+}
+
+stop() {
+	return 0
+}

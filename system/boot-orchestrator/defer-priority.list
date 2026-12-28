@@ -1,0 +1,140 @@
+# 延后启动顺序（仅在 original 自启动列表里存在的服务才会生效）。
+# 每行：服务名 启动后间隔秒 启动超时秒
+# 原则：管理入口 -> 厂商基础 -> 网络扩展 -> 访问控制 -> 监控 -> 存储 -> 媒体
+#       -> 下载/网盘 -> 厂商应用 -> 自动化/AI -> 系统杂项 -> UPS/LXC -> Docker 管理面板
+
+# ===== 管理入口（核心就绪后第一时间恢复 Web/终端）=====
+uhttpd 3 30
+ttyd 3 20
+
+# ===== Docker/Portainer（用户要求重启后尽快恢复面板）=====
+dockerd 15 120
+
+# ===== 厂商插件/商店（LuCI 扩展依赖，先补齐）=====
+z_bxcfg 6 120
+istore 3 30
+istore-guard 3 20
+istoreenhance 3 20
+tasks 3 20
+a_bxplug-ctrl 3 20
+
+# ===== 网络加速 / 网络扩展 =====
+turboacc 3 20
+usbmode 3 20
+conntrackd 3 20
+miniupnpd 3 20
+ddns 3 20
+ddns-go 3 20
+ddnsto 3 20
+natpierce 3 20
+frpc 3 20
+frps 3 20
+npc 3 20
+nps 3 20
+zeta_frpc 3 20
+zeta_frps 3 20
+lucky 4 20
+tailscale 5 30
+zerotier 5 30
+socat 2 15
+3proxy 2 15
+vlmcsd 2 15
+openvpn 4 30
+ipsec 6 60
+xl2tpd 4 30
+pppoe-server 3 20
+pppoe-relay 3 20
+arpbind 2 15
+hyfi-bridging 4 20
+etherwake 2 10
+
+# ===== 家长控制 / 访问控制 =====
+webrestriction 2 15
+timecontrol 2 15
+weburl 2 15
+mia 3 20
+adblock 8 60
+
+# ===== 监控 =====
+nlbwmon 4 20
+collectd 5 30
+netdata 10 60
+vmease 4 20
+autocore 2 15
+autotimeset 3 20
+ntpdate 3 20
+
+# ===== 存储 / 文件共享 =====
+blockd 3 20
+samba 6 40
+vsftpd 3 20
+wsdd2 2 15
+hd-idle 2 15
+usbmuxd 3 20
+usb_printer 3 20
+cupsd 6 40
+
+# ===== 媒体 =====
+msd_lite 3 20
+udpxy 3 20
+xupnpd 3 20
+airconnect 4 20
+
+# ===== 下载 / 网盘 =====
+aria2 4 30
+qbittorrent 8 40
+qbittorrent_ee 8 40
+transmission 8 40
+alist 6 40
+openlist 6 40
+cloudreve 6 40
+clouddrive2 8 50
+baidupcs-web 6 40
+baidudrive 6 40
+aliyundrive-webdav 5 30
+gowebdav 4 20
+rclone 5 30
+homebox 4 20
+kodexplorer 6 40
+
+# ===== 厂商应用 =====
+routergo 6 30
+fastnet 6 30
+linkease 10 60
+linkease-app-entry 6 40
+linkeasefull 12 90
+changeguard 10 60
+
+# ===== 自动化 / AI =====
+agentflow 6 40
+kaiplus 6 40
+claude 5 30
+codex 5 30
+kimi 5 30
+opencode 5 30
+openclawmgr 6 40
+picoclaw 6 40
+owjdxb 8 50
+qiyougamebooster 6 30
+pushbot 4 20
+serverchan 4 20
+
+# ===== 系统杂项 =====
+autoreboot 3 20
+cpulimit 3 20
+gpio_switch 2 15
+ftm 4 20
+diag_socket_app 3 20
+floatip 4 20
+time-services 4 20
+rgbcontrol 2 15
+
+# ===== UPS / LXC =====
+nut-server 5 30
+nut-monitor 4 20
+nut-cgi 4 20
+ups-manager 5 30
+lxc-auto 10 60
+
+# ===== Docker 管理面板（dockerd 已提前到管理入口之后）=====
+dockermanager 5 30

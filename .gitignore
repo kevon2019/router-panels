@@ -1,0 +1,21 @@
+# 运行时数据与密钥（发布清单已排除；此文件作为额外兜底）
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.log
+*.token
+*.pem
+*.key
+*.p12
+*.pfx
+config.json
+LOGIN_PASSWORD*
+cloudflare.env
+panel-auth.txt
+state.json
+logs/
+backups/
+data/
+node_modules/

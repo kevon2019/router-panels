@@ -1,0 +1,34 @@
+#!/bin/sh /etc/rc.common
+# =============================================================================
+# 开机一键恢复服务（S01，早于网络/业务）
+# - 检查 /mnt/data/router-backup/RESTORE.request
+# - 有请求：恢复 overlay/config 后重启
+# - 无请求：立即退出，不影响启动
+#
+# 触发方式（一键）：
+#   /usr/sbin/router-backup.sh arm-restore
+#   /sbin/reboot
+# 注意：若在 DSH 会话内重启，/sbin/reboot 需要 dsh-preflight.sh reboot --final。
+# 重置（firstboot）会清掉本服务；但备份目录里的 restore-router.sh 仍在，
+# 重置后可用它完成恢复，恢复后本服务会随 overlay 一起回来。
+# =============================================================================
+START=01
+STOP=01
+
+start() {
+	REQ=/mnt/data/router-backup/RESTORE.request
+	if ! grep -q ' /mnt/data ' /proc/mounts 2>/dev/null; then
+		mkdir -p /mnt/data 2>/dev/null
+		mount /dev/sda2 /mnt/data 2>/dev/null
+	fi
+	[ -s "$REQ" ] || exit 0
+	logger -t router-restore "检测到 RESTORE.request，开始恢复"
+	echo "router-restore: 检测到恢复请求，开始恢复" >&2
+	touch /var/run/router-restore.inprogress
+	/usr/sbin/router-restore.sh restore-request --yes --reboot
+	rm -f /var/run/router-restore.inprogress
+}
+
+stop() {
+	:
+}

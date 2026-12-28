@@ -1,0 +1,17 @@
+<%+header%>
+<%
+	local host = luci.http.getenv("HTTP_HOST") or ""
+	local https = luci.http.getenv("HTTPS") or ""
+	local usePublic = host:match("example%.com$") or host:match("example%.com:") or (https ~= "" and https ~= "off")
+	local localUrl = "http://192.168.1.254:7865/"
+	local publicUrl = "https://trae.example.com/"
+	local url = usePublic and publicUrl or localUrl
+%>
+<h2 name="content">Trae AI工作台</h2>
+<div class="cbi-section">
+	<p>内网入口：<a href="<%=localUrl%>" target="_blank" rel="noopener"><%=localUrl%></a></p>
+	<p>外网入口：<a href="<%=publicUrl%>" target="_blank" rel="noopener"><%=publicUrl%></a></p>
+	<p>登录密码使用面板登录密码，不需要访问令牌。</p>
+	<iframe src="<%=url%>" style="width:100%;height:calc(100vh - 230px);min-height:600px;border:1px solid #ccc;border-radius:4px;background:#fff" title="Trae AI工作台"></iframe>
+</div>
+<%+footer%>

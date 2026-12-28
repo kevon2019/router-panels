@@ -1,0 +1,13 @@
+/dev/x55-at
+115200
+noauth
+noipdefault
+ipcp-accept-local
+ipcp-accept-remote
+defaultroute
+replacedefaultroute
+persist
+holdoff 30
+maxfail 0
+connect "/usr/sbin/chat -t 70 -f /etc/ppp/x55-chat"
+disconnect "/usr/sbin/chat -t 10 -f /etc/ppp/x55-off"

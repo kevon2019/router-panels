@@ -1,0 +1,132 @@
+{
+  "version": 2,
+  "categories": {
+    "ads": {
+      "mode": "manual",
+      "auto_top": 1,
+      "auto_include_ip": false,
+      "active_group": "recommended",
+      "groups": [
+        {
+          "id": "recommended",
+          "name": "智能推荐·均衡（Anti-AD + HaGeZi Light + OISD Small）",
+          "description": "中文广告/追踪（Anti-AD）叠加国际轻量库（HaGeZi Light、OISD Small），覆盖中英文 App/网页广告与追踪；合并后自动去掉被父域名覆盖的子域名，适合日常使用。",
+          "builtin": true,
+          "sources": [
+            "fixed:anti-ad",
+            "catalog:hagezi:light",
+            "fixed:oisd-small"
+          ]
+        },
+        {
+          "id": "light",
+          "name": "轻量省内存（仅 Anti-AD）",
+          "description": "只保留中文广告与追踪域名，更新最快、内存占用最小；国际广告覆盖有限，适合路由器内存紧张或只关注国内 App 的场景。",
+          "builtin": true,
+          "sources": [
+            "fixed:anti-ad"
+          ]
+        },
+        {
+          "id": "video",
+          "name": "视频广告强化（智能推荐 + YouTube Ads）",
+          "description": "在智能推荐基础上加入 YouTube 广告域名，适合经常看 YouTube 的设备；如播放受影响可切回智能推荐或使用视频谨慎模式。",
+          "builtin": true,
+          "sources": [
+            "fixed:anti-ad",
+            "catalog:hagezi:light",
+            "fixed:oisd-small",
+            "catalog:kboghdady:black"
+          ]
+        },
+        {
+          "id": "full",
+          "name": "全面增强（HaGeZi Multi + Anti-AD + DNS 规则 + AWAvenue）",
+          "description": "国际标准库 HaGeZi Multi 加中文 Anti-AD、217heidai DNS 规则与 AWAvenue 广告规则，覆盖最广，体积和 dnsmasq 内存占用也最大；建议内存充足时使用。",
+          "builtin": true,
+          "sources": [
+            "catalog:hagezi:multi",
+            "fixed:anti-ad",
+            "catalog:217heidai:dnslite",
+            "catalog:tg:dnsmasq-ads"
+          ]
+        },
+        {
+          "id": "github-top10",
+          "name": "GitHub 高星全量（10 库合并）",
+          "description": "按 GitHub 星标取前 10 个候选仓库的主文件合并；覆盖很广但体积最大，且部分仓库偏向恶意/钓鱼域名。一般建议优先用“智能推荐·均衡”。",
+          "builtin": true,
+          "sources": [
+            "catalog:stevenblack:hosts",
+            "catalog:hagezi:light",
+            "catalog:antiad:domains",
+            "catalog:217heidai:dnslite",
+            "catalog:tg:dnsmasq-ads",
+            "catalog:blocklistproject:basic",
+            "catalog:cats:dns",
+            "catalog:kboghdady:black",
+            "catalog:dandelion:compilation",
+            "catalog:1hosts:lite-domains"
+          ]
+        }
+      ]
+    },
+    "adv": {
+      "mode": "manual",
+      "auto_top": 1,
+      "auto_include_ip": false,
+      "active_group": "recommended",
+      "groups": [
+        {
+          "id": "recommended",
+          "name": "推荐（OISD Big）",
+          "description": "OISD Big 覆盖广告、追踪和恶意域名，是高级拦截的均衡默认；体积较大，建议先观察内存和访问情况。",
+          "builtin": true,
+          "sources": [
+            "fixed:oisd-big"
+          ]
+        },
+        {
+          "id": "privacy",
+          "name": "隐私/追踪强化（OISD Big + Mullvad Privacy + HaGeZi Multi）",
+          "description": "在 OISD Big 上叠加 Mullvad 隐私域名和 HaGeZi Multi，进一步拦截遥测与追踪；体积更大，可能误拦部分统计/推送服务。",
+          "builtin": true,
+          "sources": [
+            "fixed:oisd-big",
+            "catalog:mullvad:relay-privacy",
+            "catalog:hagezi:multi"
+          ]
+        },
+        {
+          "id": "malware",
+          "name": "恶意/钓鱼强化（OISD Big + Mullvad Malware + PhishDestroy）",
+          "description": "在 OISD Big 上叠加 Mullvad 恶意域名和 PhishDestroy 钓鱼/诈骗域名；适合更严格的安全拦截。",
+          "builtin": true,
+          "sources": [
+            "fixed:oisd-big",
+            "catalog:mullvad:relay-malware",
+            "catalog:phishdestroy:list"
+          ]
+        },
+        {
+          "id": "github-top10",
+          "name": "GitHub 高星全量（10 库合并）",
+          "description": "按 GitHub 星标取前 10 个候选仓库的主文件合并；覆盖最广、体积最大，建议确认内存充足后再选。",
+          "builtin": true,
+          "sources": [
+            "catalog:stevenblack:hosts",
+            "catalog:hagezi:light",
+            "catalog:antiad:domains",
+            "catalog:217heidai:dnslite",
+            "catalog:tg:dnsmasq-ads",
+            "catalog:blocklistproject:basic",
+            "catalog:cats:dns",
+            "catalog:kboghdady:black",
+            "catalog:dandelion:compilation",
+            "catalog:1hosts:lite-domains"
+          ]
+        }
+      ]
+    }
+  }
+}

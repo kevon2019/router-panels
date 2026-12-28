@@ -1,0 +1,14 @@
+#!/bin/sh /etc/rc.common
+# DSH 资源守护狗 + 黑匣子（内存/swap 紧急刹车）
+USE_PROCD=1
+START=99
+STOP=01
+
+start_service() {
+	procd_open_instance
+	procd_set_param command /usr/sbin/dsh-resource-guard.sh
+	procd_set_param respawn 3600 5 0
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}

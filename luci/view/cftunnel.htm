@@ -1,0 +1,277 @@
+<%+header%>
+
+<h2 name="content"><%:CF隧道管理面板%></h2>
+
+<%
+	local sys  = require "luci.sys"
+	local disp = require "luci.dispatcher"
+
+	local function sh(cmd)
+		local out = sys.exec(cmd .. " 2>&1") or ""
+		return (out:gsub("%s+$", ""))
+	end
+
+	local svc   = sh("/etc/init.d/cloudflared status")
+	local procs = sh("ps | grep -c \"[c]loudflared\"")
+	local logs  = sh("logread | grep -i cloudflared | tail -15")
+	local act   = disp.build_url("admin/services/cftunnel/action")
+	local self  = disp.build_url("admin/services/cftunnel")
+	local running = svc:find("running", 1, true) ~= nil
+
+	local hosts = {}
+	for line in sh("cat /etc/cloudflared/hostnames.txt"):gmatch("[^\r\n]+") do
+		local h, p, d = line:match("([^|]+)|([^|]+)|(.+)")
+		if h then hosts[#hosts + 1] = { h = h, p = p, d = d } end
+	end
+
+	local active = sh("cat /etc/cloudflared/active")
+	local profiles = {}
+	for f in sh("ls /etc/cloudflared/tunnels.d 2>/dev/null"):gmatch("[^\r\n]+") do
+		local n = f:match("^(.+)%.token$")
+		if n then profiles[#profiles + 1] = n end
+	end
+	table.sort(profiles)
+
+	local repair = sh("cat /tmp/cf-repair.log 2>/dev/null")
+%>
+
+<div class="cbi-map">
+	<h2><%:Cloudflare Tunnel 管理%></h2>
+	<div class="cbi-map-descr">
+		<%:通过 cloudflared 隧道把内网服务发布到公网，无需在防火墙上开放端口。%>
+	</div>
+
+	<fieldset class="cbi-section">
+		<legend><%:运行状态%></legend>
+		<table class="table">
+			<tr>
+				<td style="width:28%"><%:服务状态%></td>
+				<td>
+					<strong style="color:<%=running and "#1a7f37" or "#b42318"%>">
+						<%=running and "运行中" or "已停止"%>
+					</strong>
+					<span style="color:#888">&nbsp;(<%=svc%>)</span>
+				</td>
+			</tr>
+			<tr><td><%:进程数%></td><td><%=procs%></td></tr>
+			<tr><td><%:当前配置%></td><td><%=active ~= "" and active or "（未命名，默认 token）"%></td></tr>
+			<tr><td><%:管理命令%></td><td><code>cft status | restart | log</code></td></tr>
+		</table>
+
+		<div style="margin-top:1em">
+			<form method="post" action="<%=act%>" style="display:inline">
+				<input type="hidden" name="action" value="repair" />
+				<input class="cbi-button cbi-button-apply" type="submit" value="<%:一键修复%>" />
+			</form>
+			<a class="cbi-button" href="<%=act%>?action=restart"
+			   onclick="return confirm(&quot;重启隧道服务？公网访问会短暂中断约 5 秒&quot;)"><%:重启隧道%></a>
+			<a class="cbi-button cbi-button-reset" href="<%=act%>?action=stop"
+			   onclick="return confirm(&quot;确定停止隧道？停止后公网将无法访问&quot;)"><%:停止%></a>
+			<a class="cbi-button" href="<%=act%>?action=start"><%:启动%></a>
+			<a class="cbi-button" href="<%=self%>"><%:刷新%></a>
+		</div>
+		<div class="cbi-map-descr" style="margin-top:.5em">
+			<%:一键修复会重启隧道、等待注册、并检查本地源站（3036/80）是否可用。%>
+		</div>
+	</fieldset>
+
+	<% if repair and repair ~= "" then %>
+	<fieldset class="cbi-section">
+		<legend><%:最近一次修复结果%></legend>
+		<pre style="max-height:16em;overflow:auto;font-size:12px;line-height:1.5;background:#f6f8fa;padding:.6em;border-radius:4px"><%=repair%></pre>
+	</fieldset>
+	<% end %>
+
+	<fieldset class="cbi-section">
+		<legend><%:已发布域名（可单独验证/修复）%></legend>
+		<div class="cbi-map-descr" style="padding:.3em 0">每个域名可独立验证和修复。<strong>云端状态</strong>表示该域名是否已在 Cloudflare 隧道中配置——只有「已配置」才是真正能访问的。</div>
+		<table class="table">
+			<tr><th><%:域名%></th><th><%:内网服务%></th><th><%:用途%></th><th style="width:90px"><%:云端状态%></th><th style="width:130px"><%:验证结果%></th><th style="width:200px"><%:操作%></th></tr>
+			<% for _, e in ipairs(hosts) do %>
+			<tr>
+				<td><a href="https://<%=e.h%>" target="_blank" rel="noopener">https://<%=e.h%></a></td>
+				<td><code>127.0.0.1:<%=e.p%></code></td>
+				<td><%=e.d%></td>
+				<td id="cs-<%=e.h%>" style="font-size:12px">-</td>
+				<td id="hv-<%=e.h%>" style="font-size:12px">-</td>
+				<td>
+					<button class="cbi-button" type="button" onclick="cfHostVerify('<%=e.h%>')"><%:验证%></button>
+					<button class="cbi-button cbi-button-action" type="button" onclick="cfHostRepair('<%=e.h%>')"><%:修复%></button>
+					<button class="cbi-button cbi-button-reset" type="button" onclick="cfHostDel('<%=e.h%>')"><%:删除%></button>
+				</td>
+			</tr>
+			<% end %>
+		</table>
+
+		<div style="margin-top:.8em;padding:.6em;background:#f6f8fa;border-radius:4px">
+			<b><%:手动添加域名%>：</b>
+			<div style="margin-top:.4em">
+				<input type="text" id="nh-host" placeholder="sub.example.com" style="width:220px" />
+				<input type="number" id="nh-port" placeholder="80" value="80" style="width:80px" />
+				<input type="text" id="nh-desc" placeholder="<%:用途说明%>" style="width:160px" />
+				<button class="cbi-button cbi-button-apply" type="button" onclick="cfHostAdd()"><%:保存%></button>
+			</div>
+			<div id="nh-msg" style="margin-top:.4em;font-size:12px"></div>
+		</div>
+		<script type="text/javascript">
+		var CFA2 = '<%=act%>';
+		function cfHostVerify(h) {
+			var el = document.getElementById('hv-' + h);
+			if (el) el.innerHTML = '检测中...';
+			fetch(CFA2 + '?action=host_verify&host=' + encodeURIComponent(h))
+				.then(function(r){ return r.json(); })
+				.then(function(j){
+					if (!el) return;
+					el.innerHTML = j.ok ? '<span style="color:#2e7d32">✅ ' + (j.code||'OK') + '</span><br><small>' + (j.reason||'') + '</small>' : '<span style="color:#c62828">❌ 异常</span><br><small>' + (j.reason||'') + '</small>';
+				}).catch(function(){ if (el) el.innerHTML = '<span style="color:#c62828">检测失败</span>'; });
+		}
+		function cfHostRepair(h) {
+			if (!confirm('修复域名 ' + h + ' ?')) return;
+			var el = document.getElementById('hv-' + h);
+			if (el) el.innerHTML = '修复中...';
+			fetch(CFA2 + '?action=host_repair&host=' + encodeURIComponent(h))
+				.then(function(r){ return r.json(); })
+				.then(function(j){
+					if (!el) return;
+					el.innerHTML = j.ok ? '<span style="color:#2e7d32">✅ 已修复</span><br><small>' + (j.action||'') + '</small>' : '<span style="color:#ef6c00">⚠ 仍异常</span><br><small>' + ((j.detail&&j.detail.reason)||j.reason||'') + '</small>';
+				}).catch(function(){ if (el) el.innerHTML = '<span style="color:#c62828">修复失败</span>'; });
+		}
+		function cfHostAdd() {
+			var h = document.getElementById('nh-host').value.trim();
+			var p = document.getElementById('nh-port').value.trim();
+			var d = document.getElementById('nh-desc').value.trim();
+			var msg = document.getElementById('nh-msg');
+			if (!h) { msg.innerHTML = '<span style="color:#c62828">请填写域名</span>'; return; }
+			msg.innerHTML = '保存中...';
+			fetch(CFA2 + '?action=host_add&host=' + encodeURIComponent(h) + '&port=' + encodeURIComponent(p) + '&desc=' + encodeURIComponent(d))
+				.then(function(r){ return r.json(); })
+				.then(function(j){
+					if (!j.ok) { msg.innerHTML = '<span style="color:#c62828">' + (j.reason||'保存失败') + '</span>'; return; }
+					if (j.in_cloud === false || j.warning) {
+						msg.innerHTML = '<span style="color:#ef6c00">⚠ 已保存到列表，但该域名未在 Cloudflare 云端配置，公网仍无法访问。需在 Cloudflare 控制台或通过 API 添加 ingress 规则。</span>';
+					} else {
+						msg.innerHTML = '<span style="color:#2e7d32">✅ 已保存，正在刷新...</span>';
+					}
+					setTimeout(function(){ location.reload(); }, 1800);
+				}).catch(function(){ msg.innerHTML = '<span style="color:#c62828">保存失败</span>'; });
+		}
+		function cfHostDel(h) {
+			if (!confirm('从列表中删除 ' + h + ' ？（不会影响 Cloudflare 云端配置）')) return;
+			fetch(CFA2 + '?action=host_del&host=' + encodeURIComponent(h))
+				.then(function(r){ return r.json(); })
+				.then(function(j){ if (j.ok) location.reload(); else alert(j.reason||'删除失败'); })
+				.catch(function(){ alert('删除失败'); });
+		}
+		(function loadCloudStatus() {
+			fetch(CFA2 + '?action=host_edit_list')
+				.then(function(r){ return r.json(); })
+				.then(function(list){
+					for (var i = 0; i < list.length; i++) {
+						var e = list[i];
+						var cs = document.getElementById('cs-' + e.host);
+						if (!cs) continue;
+						if (e.in_cloud) cs.innerHTML = '<span style="color:#2e7d32">✅ 已配置</span>';
+						else cs.innerHTML = '<span style="color:#ef6c00">⚠ 云端未配置</span>';
+					}
+				}).catch(function(){});
+		})();
+		</script>
+	</fieldset>
+
+	<fieldset class="cbi-section">
+		<legend><%:隧道配置（可保存多套，一键切换）%></legend>
+		<table class="table">
+			<tr><th style="width:22%"><%:名称%></th><th><%:状态%></th><th><%:验证%></th><th><%:操作%></th></tr>
+			<% if #profiles == 0 then %>
+			<tr><td colspan="4" style="color:#888"><%:暂无保存的配置，可在下方添加。%></td></tr>
+			<% end %>
+			<% for _, n in ipairs(profiles) do %>
+			<tr>
+				<td><%=n%></td>
+				<td><%=n == active and "✅ 使用中" or "-"%></td>
+				<td id="vf-<%=n%>" style="font-size:12px">-</td>
+				<td>
+					<form method="post" action="<%=act%>" style="display:inline">
+						<input type="hidden" name="action" value="use" />
+						<input type="hidden" name="name" value="<%=n%>" />
+						<input class="cbi-button cbi-button-apply" type="submit" value="<%:启用%>" />
+					</form>
+					<button class="cbi-button" type="button" onclick="cfVerify('<%=n%>')"><%:验证%></button>
+					<button class="cbi-button cbi-button-action" type="button" onclick="cfRepair('<%=n%>')"><%:修复%></button>
+					<form method="post" action="<%=act%>" style="display:inline"
+					      onsubmit="return confirm(&quot;删除配置 <%=n%> ？&quot;)">
+						<input type="hidden" name="action" value="del" />
+						<input type="hidden" name="name" value="<%=n%>" />
+						<input class="cbi-button cbi-button-reset" type="submit" value="<%:删除%>" />
+					</form>
+				</td>
+			</tr>
+			<% end %>
+		</table>
+		<script type="text/javascript">
+		var CFA = '<%=act%>';
+		function cfVerify(n) {
+			var el = document.getElementById('vf-' + n);
+			if (el) el.innerHTML = '检测中...';
+			fetch(CFA + '?action=verify&name=' + encodeURIComponent(n))
+				.then(function(r){ return r.json(); })
+				.then(function(j){
+					if (el) el.innerHTML = j.ok ? '<span style="color:#2e7d32">✅ 可用</span><br><small>' + j.reason + '</small>' : '<span style="color:#c62828">❌ 异常</span><br><small>' + j.reason + '</small>';
+				}).catch(function(e){ if (el) el.innerHTML = '<span style="color:#c62828">检测失败</span>'; });
+		}
+		function cfRepair(n) {
+			if (!confirm('修复隧道 ' + n + ' ？将重启 cloudflared。')) return;
+			var el = document.getElementById('vf-' + n);
+			if (el) el.innerHTML = '修复中...';
+			fetch(CFA + '?action=repair_one&name=' + encodeURIComponent(n))
+				.then(function(r){ return r.json(); })
+				.then(function(j){
+					if (el) el.innerHTML = j.ok ? '<span style="color:#2e7d32">✅ 已修复</span><br><small>' + j.reason + '</small>' : '<span style="color:#ef6c00">⚠ 修复后仍异常</span><br><small>' + j.reason + '</small>';
+				}).catch(function(e){ if (el) el.innerHTML = '<span style="color:#c62828">修复失败</span>'; });
+		}
+		</script>
+	</fieldset>
+
+	<fieldset class="cbi-section">
+		<legend><%:添加隧道配置%></legend>
+		<form method="post" action="<%=act%>">
+			<input type="hidden" name="action" value="add" />
+			<div class="cbi-value">
+				<label class="cbi-value-title" for="cf_name"><%:名称%></label>
+				<div class="cbi-value-field">
+					<input type="text" id="cf_name" name="name" class="cbi-input-text" placeholder="router-tunnel" />
+				</div>
+			</div>
+			<div class="cbi-value">
+				<label class="cbi-value-title" for="cf_token"><%:隧道 Token%></label>
+				<div class="cbi-value-field">
+					<input type="text" id="cf_token" name="token" class="cbi-input-text" style="width:100%"
+					       placeholder="eyJhIjoi... （Cloudflare 面板 → Networks → Tunnels → 安装命令里的 token）" />
+				</div>
+			</div>
+			<div class="cbi-value">
+				<label class="cbi-value-title" for="cf_hosts"><%:主机名映射%></label>
+				<div class="cbi-value-field">
+					<textarea id="cf_hosts" name="hosts" rows="3" style="width:100%;font-family:monospace"
+					          placeholder="openbox.example.com|3036|Open-Box 面板&#10;luci.example.com|80|LuCI 后台"></textarea>
+					<div class="cbi-value-description"><%:每行一条，格式：域名|端口|说明%></div>
+				</div>
+			</div>
+			<div class="cbi-value">
+				<div class="cbi-value-field">
+					<input class="cbi-button cbi-button-apply" type="submit" value="<%:保存配置%>" />
+				</div>
+			</div>
+		</form>
+		<div class="cbi-map-descr">
+			<%:保存后点“启用”即可切换；切换只改本机 token，不改 Cloudflare 侧的入口规则。%>
+		</div>
+	</fieldset>
+
+	<fieldset class="cbi-section">
+		<legend><%:最近日志%></legend>
+		<pre style="max-height:18em;overflow:auto;font-size:12px;line-height:1.4;background:#f6f8fa;padding:.6em;border-radius:4px"><%=logs%></pre>
+	</fieldset>
+</div>
+
+<%+footer%>

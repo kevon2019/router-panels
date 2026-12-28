@@ -1,0 +1,40 @@
+<%+header%>
+<%
+	local token = ""
+	local f = io.open("/var/run/splm-sso.token", "r")
+	if f then
+		token = (f:read("*l") or ""):match("^[0-9a-fA-F]+$") or ""
+		f:close()
+	end
+
+	local host = luci.http.getenv("HTTP_HOST") or ""
+	local hostname = host:match("^([^:]+)") or host
+	if hostname == "" then hostname = "192.168.1.254" end
+	hostname = hostname:gsub("[^%w%.:%-%[%]]", "")
+
+	local proto = (luci.http.getenv("HTTP_X_FORWARDED_PROTO") or ""):lower()
+	local https = (luci.http.getenv("HTTPS") or ""):lower()
+	local publicHost = (hostname == "luci.example.com" or hostname == "istore.example.com")
+	local usePublic = publicHost or https == "on" or proto == "https"
+
+	local url = ""
+	if token ~= "" then
+		if usePublic then
+			url = "https://fenliu.example.com/api/sso?token=" .. token
+		else
+			url = "http://" .. hostname .. ":3037/api/sso?token=" .. token
+		end
+	end
+%>
+<h2 name="content">智能分流控制面板</h2>
+<div class="cbi-section">
+	<p>在 LuCI 后台内嵌打开，使用当前 LuCI 登录会话自动进入，无需再次输入面板密码。</p>
+<% if token == "" then %>
+	<p>面板服务尚未就绪，或自动登录令牌还未生成。</p>
+	<p>可在 SSH 执行 <code>/etc/init.d/smart-proxy restart</code> 后刷新本页。</p>
+<% else %>
+	<p>面板入口：<a href="<%=url%>" target="_blank" rel="noopener">在新标签打开</a></p>
+	<iframe src="<%=url%>" title="智能分流控制面板" style="width:100%;height:calc(100vh - 210px);min-height:600px;border:1px solid #ccc;border-radius:4px;background:#fff"></iframe>
+<% end %>
+</div>
+<%+footer%>

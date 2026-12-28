@@ -1,0 +1,15 @@
+#!/bin/sh
+# CF 隧道管理助手 (cloudflared)
+case "$1" in
+  status)
+    printf "服务: "; /etc/init.d/cloudflared status 2>&1 | head -1
+    printf "进程: "; ps | grep -c "[c]loudflared"
+    printf "主机名: "
+    echo "openbox.example.com -> 127.0.0.1:3036"
+    echo "        luci.example.com -> 127.0.0.1:80"
+    ;;
+  start|stop|restart) /etc/init.d/cloudflared "$1"; echo "已$1" ;;
+  log) logread 2>/dev/null | grep -i cloudflared | tail -20 ;;
+  conn) logread 2>/dev/null | grep -i "Registered tunnel connection" | tail -4 ;;
+  *) echo "用法: cft {status|start|stop|restart|log|conn}" ;;
+esac

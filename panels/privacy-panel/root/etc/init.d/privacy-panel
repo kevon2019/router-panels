@@ -1,0 +1,23 @@
+#!/bin/sh /etc/rc.common
+# Keeps /tmp/privacy-panel-dns.log bounded.
+
+USE_PROCD=1
+START=95
+STOP=10
+
+start_service() {
+	procd_open_instance
+	procd_set_param command /usr/lib/privacy-panel/log-maintainer.sh
+	procd_set_param respawn 3600 5 5
+	procd_close_instance
+
+	procd_open_instance
+	procd_set_param command /usr/lib/privacy-panel/auto-update-daemon.sh
+	procd_set_param respawn 3600 5 5
+	procd_close_instance
+
+	procd_open_instance
+	procd_set_param command /usr/lib/privacy-panel/video-detect-daemon.sh
+	procd_set_param respawn 3600 5 5
+	procd_close_instance
+}

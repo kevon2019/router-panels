@@ -1,1 +1,61 @@
-# router-panels
+# QWRT / OpenWrt 自研工具与面板
+
+本仓库由路由器上的 DSH 定时任务自动同步，内容为使用 DSH 开发并部署在本机 QWRT 路由器上的 15 个自研工具/面板、LuCI 集成和开机/守护脚本。
+
+## 十五个自研工具/面板
+
+| # | 工具/面板 | 发布路径 |
+|---|---|---|
+| 1 | CF 隧道管理面板 | `luci/controller/cftunnel.lua`、`luci/view/cftunnel.htm`、`system/init.d/cloudflared`、`system/bin/cft` |
+| 2 | DSH 面板 | `luci/controller/dsh.lua`、`luci/view/dsh.htm`、`system/init.d/dsh-web` |
+| 3 | 5G 模组面板 | `luci/controller/{x55,modem5g}.lua`、`luci/view/{x55,modem5g}.htm`、`system/init.d/{x55proxy,x55-dial,5g-nosuspend,5g-quarantine}`、`system/bin/{x55*,node-x55,5g-band-guard.sh}`、`system/sbin/{5g-probe.sh,5g-quarantine.sh,wan5g-boot-guard.sh}`、`system/config/x55`、`system/hotplug.d/...`、`system/ppp/...` |
+| 4 | 时序内存守护狗管理面板 | `panels/memory-guard/` |
+| 5 | 拦截控制面板 | `panels/privacy-panel/` |
+| 6 | 广告/隐私拦截 | `panels/privacy-panel/`（广告/隐私规则、自动分组、DNS 拦截、视频探测） |
+| 7 | 智能分流控制面板 | `panels/smart-proxy/`、`system/init.d/smart-proxy` |
+| 8 | 智能分流/应用库 | `panels/smart-proxy/`（应用库、设备/分组策略、`lib/`、`public/`） |
+| 9 | Trae AI 工作台 | `panels/ai-panel/`、`system/init.d/ai-panel` |
+| 10 | Tailscale/v6 管理面板 | `panels/v6-access/`、`luci/controller/tailscale.lua`、`luci/view/tailscale.htm`、`system/init.d/{v6-panel,tailscale}` |
+| 11 | 路由器全量备份与恢复 | `system/www/luci-static/resources/view/router_backup/overview.js`、`system/libexec/rpcd/luci.router_backup`、`system/luci/menu.d/luci-app-router-backup.json`、`system/rpcd/acl.d/luci-app-router-backup.json`、`system/sbin/router-backup*.sh`、`system/sbin/router-restore*.sh`、`system/sbin/router-bin-*.sh`、`system/init.d/router-restore*`、`system/init.d/router-bin-postflash`、`system/RESTORE-ROUTER*.sh`、`system/router-bin/ubi-*.lua` |
+| 12 | 负载均衡策略管理 | `luci/controller/mwan3panel.lua`、`luci/view/mwan3panel.htm`、`system/bin/wan-scheduler.sh`、`system/bin/mwan3-latency.sh`、`system/bin/mwan3-bootfix.sh`、`system/init.d/wan-scheduler`、`system/init.d/mwan3-bootfix`、`system/config/mwan3` |
+| 13 | WiFi 信道一键修复 | `luci/controller/wifichannel.lua`、`luci/view/wifichannel.htm`、`system/bin/wifi-channel-repair.sh` |
+| 14 | 服务与软件包管理 | `luci/controller/sysmanager.lua`、`luci/view/sysmanager.htm`、`system/bin/sysman-scan.sh` |
+| 15 | Portainer Docker 管理面板 | `luci/controller/docker.lua`、`system/init.d/dockerd`、`system/config/dockerd` |
+
+其他自研内容（iStore/LinkEase 修复、启动与守护等）位于 `luci/` 与 `system/`。
+
+## 目录
+
+| 路径 | 说明 |
+|---|---|
+| `panels/privacy-panel/` | 拦截控制面板 + 广告/隐私拦截 |
+| `panels/memory-guard/` | 时序内存守护狗管理面板 |
+| `panels/smart-proxy/` | 智能分流控制面板 + 应用库 |
+| `panels/ai-panel/` | Trae AI 工作台 |
+| `panels/v6-access/` | Tailscale/v6 管理面板与 Cloudflare 映射 |
+| `luci/` | 其余自研 LuCI 控制器与视图 |
+| `system/` | 开机编排、守护脚本、init.d、备份/恢复、5G、负载均衡、Docker 等 |
+
+## 脱敏说明
+
+发布前会自动把本机隐私信息替换为占位符，部署时请按实际环境改回：
+
+- 本机域名 → `example.com`（含 Lua 模式里的转义写法）
+- 本机内网网段 `192.168.1.x` → `192.168.1.x`
+- Cloudflare 隧道名 → `router-tunnel`
+- Cloudflare 隧道 UUID → `00000000-0000-0000-0000-000000000000`
+- 5G 模组面板登录用户名 → `YOUR_X55_USER`
+
+以下内容**不发布**：口令、面板密码、token、私钥/证书、数据库、运行日志、备份、个人配置、`x55` 加密密码文件、Cloudflare 隧道 token、面板认证文件、Portainer 容器数据、`mkfs.ubifs` 第三方二进制。
+
+## 安装
+
+- `panels/*` 目录内通常带有各面板自己的 `README.md` 与 `deploy.sh`，请先阅读对应说明，再按目标机器实际路径部署。
+- `luci/` 下的文件按仓库内相对路径对应到路由器的 `/usr/lib/lua/luci/...`。
+- `system/init.d/` 对应 `/etc/init.d/`，`system/sbin/` 对应 `/usr/sbin/`，`system/bin/` 对应 `/usr/bin/`，`system/libexec/` 对应 `/usr/libexec/`，`system/www/` 对应 `/www/`；`system/boot-orchestrator/` 对应 `/etc/boot-orchestrator/`；`system/config/`、`system/hotplug.d/`、`system/ppp/` 同理。
+- `system/router-bin/` 的 `ubi-check.lua`、`ubi-extract.lua` 需放到 `/mnt/data/router-backup/bin/tools/`；U-Boot `.bin` 备份/刷入还需要该目录有 `mkfs.ubifs`（mtd-utils，未包含在仓库中）。
+- 部署前请备份目标机器上的原文件；不同固件版本/服务组合可能需要调整。
+
+## 自动同步
+
+由 DSH 定时任务自动从路由器导出、脱敏并提交，提交信息为 `chore(router): ...`。

@@ -1,0 +1,16 @@
+#!/bin/sh /etc/rc.common
+# 三线延迟加权调度：开机先建立独立测量路由表，再跑一次调度
+# 之后由 cron 每分钟维护（见 /etc/crontabs/root）
+
+START=26
+STOP=10
+
+start() {
+	[ -x /usr/bin/wan-scheduler.sh ] || return 0
+	/usr/bin/wan-scheduler.sh --setup-routes >/dev/null 2>&1
+	/usr/bin/wan-scheduler.sh >/dev/null 2>&1 &
+}
+
+stop() {
+	:
+}

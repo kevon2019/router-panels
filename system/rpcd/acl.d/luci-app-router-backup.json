@@ -1,0 +1,15 @@
+{
+	"luci-app-router-backup": {
+		"description": "Router full backup/restore and U-Boot .bin flash package",
+		"read": {
+			"ubus": {
+				"luci.router_backup": [ "list", "status", "last_restore", "bin_list", "bin_status", "bin_postflash_log" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"luci.router_backup": [ "start_backup", "verify", "arm_restore", "delete", "bin_backup", "bin_verify", "bin_flash", "bin_rollback", "bin_delete" ]
+			}
+		}
+	}
+}

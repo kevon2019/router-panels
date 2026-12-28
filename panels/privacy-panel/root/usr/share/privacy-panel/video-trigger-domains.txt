@@ -1,0 +1,28 @@
+# Video playback / CDN domains used by the per-device auto-video heuristic.
+# These deliberately avoid generic site roots and image CDNs so that merely
+# opening a home page does not normally switch a device to video mode.
+googlevideo.com
+youtubei.googleapis.com
+bilivideo.com
+bilivideo.cn
+video.iqiyi.com
+cache.video.iqiyi.com
+vv.video.qq.com
+vd.l.qq.com
+video.qq.com
+apd-vlive.apdcdn.tc.qq.com
+imgo.tv
+atm.youku.com
+douyinvod.com
+douyincdn.com
+ixiguavideo.com
+kwimgs.com
+yximgs.com
+nflxvideo.net
+aiv-cdn.net
+aiv-delivery.net
+dssott.com
+ttvnw.net
+hulustream.com
+vimeocdn.com
+dmcdn.net

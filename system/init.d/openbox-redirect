@@ -1,0 +1,20 @@
+#!/bin/sh /etc/rc.common
+# Open-Box redirect 规则持久化服务
+# 在 openbox 内核启动后重建 iptables REDIRECT 规则
+
+START=99
+STOP=05
+
+start() {
+	( sleep 8; /etc/openbox-redirect-setup.sh ) &
+}
+
+stop() {
+	iptables -t nat -D PREROUTING -i br-lan -j OPENBOX_REDIR 2>/dev/null
+	iptables -t nat -F OPENBOX_REDIR 2>/dev/null
+}
+
+restart() {
+	stop
+	start
+}

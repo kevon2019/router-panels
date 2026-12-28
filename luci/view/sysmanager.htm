@@ -1,0 +1,161 @@
+<%+header%>
+<style>
+.smcard{background:#fff;border:1px solid #e3e3e3;border-radius:8px;padding:12px 14px;margin-bottom:14px}
+.smcard h3{margin:0 0 10px;font-size:15px}
+.smtab{width:100%;border-collapse:collapse;font-size:13px}
+.smtab th,.smtab td{border-bottom:1px solid #eee;padding:6px 8px;text-align:left}
+.smtab th{background:#f7f7f7;font-weight:600}
+.smok{color:#0a7d24;font-weight:600}.smno{color:#b3261e;font-weight:600}
+.smbtn{border:1px solid #cfcfcf;background:#fafafa;border-radius:5px;padding:2px 8px;font-size:12px;cursor:pointer;margin-right:4px;text-decoration:none;color:#222;display:inline-block}
+.smbtn:hover{background:#eef4ff;border-color:#7aa7e0}
+.smbtn.warn{color:#b3261e;border-color:#e3b4b0}
+.smbtn.primary{background:#0b63ce;color:#fff;border-color:#0b63ce}
+.smmuted{color:#777;font-size:12px}
+.smapp td{padding:8px}
+#smq{width:240px;padding:5px 8px;border:1px solid #ccc;border-radius:5px}
+</style>
+<h2 name="content"><%:服务与软件包管理%></h2>
+<% if msg and msg ~= "" then %><div class="smcard" style="border-color:#ffe08a;background:#fffbe6"><b>提示：</b><%=msg%></div><% end %>
+
+<div class="smcard">
+	<h3>重点应用 <span class="smmuted">（非系统自带组件，可直接重启/打开）</span></h3>
+	<table class="smtab smapp">
+		<tr><th>应用</th><th>说明</th><th>状态</th><th style="width:300px">操作</th></tr>
+		<% for _, a in ipairs(apps) do %>
+		<tr>
+			<td><b><%=a.name%></b></td>
+			<td class="smmuted"><%=a.note%></td>
+			<td>
+				<% if a.running then %><span class="smok">运行中</span><% else %><span class="smno">已停止</span><% end %>
+				<% if a.port_open then %><span class="smmuted"> · 端口 <%=a.port%> ✓</span><% elseif a.port then %><span class="smmuted"> · 端口 <%=a.port%> ✗</span><% end %>
+			</td>
+			<td>
+				<form method="post" action="<%=url('admin/system/services/do')%>" style="display:inline">
+					<input type="hidden" name="token" value="<%=token%>" />
+					<input type="hidden" name="do" value="svc" /><input type="hidden" name="name" value="<%=a.svc%>" />
+					<button class="smbtn primary" name="act" value="restart">重启</button>
+					<% if a.running then %><button class="smbtn" name="act" value="stop">停止</button><% else %><button class="smbtn" name="act" value="start">启动</button><% end %>
+				</form>
+				<% if a.url and a.url ~= "" then %><a class="smbtn" href="<%=a.url%>" target="_blank" rel="noopener">打开</a><% end %>
+			</td>
+		</tr>
+		<% end %>
+	</table>
+</div>
+
+<div class="smcard">
+	<h3>磁盘占用</h3>
+	<table class="smtab">
+		<tr><th>挂载点</th><th>容量</th><th>已用</th><th>可用</th><th>使用率</th></tr>
+		<% for _, d in ipairs(disks) do %>
+		<tr><td><%=d.mp%></td><td><%=d.size_h%></td><td><%=d.used_h%></td><td><%=d.avail_h%></td><td><b><%=d.pct%></b></td></tr>
+		<% end %>
+	</table>
+	<p class="smmuted" style="margin:10px 0 4px">目录 / 重点软件体积：</p>
+	<% if sizes_pending then %>
+		<p class="smmuted">尚未统计，点下面「刷新体积」（后台约 20 秒）。</p>
+	<% else %>
+	<table class="smtab">
+		<% for _, b in ipairs(bigdirs) do %><tr><td style="width:60%"><%=b.path%></td><td><%=b.human%></td></tr><% end %>
+	</table>
+	<% end %>
+	<form method="post" action="<%=url('admin/system/services/do')%>" style="margin-top:8px">
+		<input type="hidden" name="token" value="<%=token%>" /><input type="hidden" name="do" value="clean" />
+		<button class="smbtn" name="act" value="scan">刷新体积</button>
+	</form>
+</div>
+
+<div class="smcard">
+	<h3>服务管理 <span class="smmuted">（全部 <%=#services%> 个 · 点表头可按该列排序，再点一次反向）</span></h3>
+	<p><input id="smvq" placeholder="过滤服务名…" onkeyup="smSvcFilter()" style="width:220px;padding:5px 8px;border:1px solid #ccc;border-radius:5px" /></p>
+	<table class="smtab" id="smSvcTab">
+		<thead><tr>
+			<th style="cursor:pointer" onclick="smSort(0)">服务 <span class="sarrow" id="ar0">⇅</span></th>
+			<th style="cursor:pointer" onclick="smSort(1)">说明 <span class="sarrow" id="ar1">⇅</span></th>
+			<th style="cursor:pointer" onclick="smSort(2)">状态 <span class="sarrow" id="ar2">⇅</span></th>
+			<th style="cursor:pointer" onclick="smSort(3)">自启 <span class="sarrow" id="ar3">⇅</span></th>
+			<th style="width:320px">操作</th>
+		</tr></thead>
+		<tbody>
+		<% for _, s in ipairs(services) do %>
+		<tr data-c0="<%=s.name%>" data-c1="<%=s.desc or ""%>" data-c2="<%=s.running and 1 or 0%>" data-c3="<%=s.enabled and 1 or 0%>">
+			<td><b><%=s.name%></b></td><td class="smmuted"><%=s.desc or ""%></td>
+			<td><% if s.running then %><span class="smok">运行中</span><% elseif s.ondemand then %><span class="smok">就绪(按需)</span><% else %><span class="smno">已停止</span><% end %></td>
+			<td><% if s.enabled then %>是<% if s.orch and not s.rc_enabled then %><span class="smmuted">（编排）</span><% end %><% else %><span class="smmuted">否</span><% end %></td>
+			<td><form method="post" action="<%=url('admin/system/services/do')%>" style="display:inline">
+				<input type="hidden" name="token" value="<%=token%>" />
+				<input type="hidden" name="do" value="svc" /><input type="hidden" name="name" value="<%=s.name%>" />
+				<button class="smbtn" name="act" value="start">启动</button>
+				<button class="smbtn" name="act" value="stop">停止</button>
+				<button class="smbtn primary" name="act" value="restart">重启</button>
+				<button class="smbtn" name="act" value="enable">自启</button>
+				<button class="smbtn warn" name="act" value="disable">禁自启</button>
+			</form></td>
+		</tr>
+		<% end %>
+		</tbody>
+	</table>
+</div>
+
+<div class="smcard">
+	<h3>软件包 <span class="smmuted">（已装 <%=total_pkgs%> 个，本页显示 <%=#packages%> 个<%= limit_hit and "（已截断，请用搜索）" or "" %>）</span></h3>
+	<form method="get" action="<%=url('admin/system/services')%>" style="margin-bottom:8px">
+		<input id="smq" type="text" name="q" value="<%=q%>" placeholder="搜索包名，如 docker / openbox / luci-app" />
+		<button class="smbtn" type="submit">搜索</button>
+		<a class="smbtn" href="<%=url('admin/system/services')%>">清空</a>
+	</form>
+	<div style="max-height:480px;overflow:auto;border:1px solid #eee;border-radius:6px">
+	<table class="smtab">
+		<tr><th>软件包</th><th>版本</th><th style="width:100px">操作</th></tr>
+		<% for _, p in ipairs(packages) do %>
+		<tr><td><%=p.name%></td><td class="smmuted"><%=p.version%></td>
+		<td><form method="post" action="<%=url('admin/system/services/do')%>" style="display:inline" onsubmit="return confirm('确定卸载 <%=p.name%> ?');">
+			<input type="hidden" name="token" value="<%=token%>" /><input type="hidden" name="do" value="pkg" /><input type="hidden" name="name" value="<%=p.name%>" /><input type="hidden" name="act" value="remove" />
+			<button class="smbtn warn">卸载</button></form></td></tr>
+		<% end %>
+	</table>
+	</div>
+</div>
+
+<div class="smcard">
+	<h3>清理</h3>
+	<form method="post" action="<%=url('admin/system/services/do')%>">
+		<input type="hidden" name="token" value="<%=token%>" /><input type="hidden" name="do" value="clean" />
+		<button class="smbtn" name="act" value="opkg">清理 opkg 下载缓存</button>
+		<button class="smbtn" name="act" value="tmp">清理 /tmp 临时文件</button>
+		<button class="smbtn warn" name="act" value="docker" onclick="return confirm('删除所有未使用的 Docker 镜像/容器/网络？');">Docker 清理未使用资源</button>
+	</form>
+</div>
+
+<script type="text/javascript">
+var smSortCol = -1, smSortAsc = true;
+function smSort(col){
+	var tb = document.querySelector('#smSvcTab tbody');
+	if(!tb) return;
+	var rows = Array.prototype.slice.call(tb.rows);
+	var asc = (smSortCol === col) ? !smSortAsc : true;
+	smSortCol = col; smSortAsc = asc;
+	rows.sort(function(a,b){
+		var x = a.getAttribute('data-c'+col), y = b.getAttribute('data-c'+col);
+		if(col === 2 || col === 3){ x = parseInt(x,10)||0; y = parseInt(y,10)||0; }
+		else { x = (x||'').toLowerCase(); y = (y||'').toLowerCase(); }
+		var r = (x > y) ? 1 : (x < y ? -1 : 0);
+		return asc ? r : -r;
+	});
+	for(var i=0;i<rows.length;i++) tb.appendChild(rows[i]);
+	for(var k=0;k<4;k++){
+		var el = document.getElementById('ar'+k);
+		if(el) el.textContent = (k===col) ? (asc ? '▲' : '▼') : '⇅';
+	}
+}
+function smSvcFilter(){
+	var q = document.getElementById('smvq').value.toLowerCase();
+	var tb = document.querySelector('#smSvcTab tbody');
+	if(!tb) return;
+	for(var i=0;i<tb.rows.length;i++){
+		var n = (tb.rows[i].getAttribute('data-c0')||'').toLowerCase() + ' ' + (tb.rows[i].getAttribute('data-c1')||'').toLowerCase();
+		tb.rows[i].style.display = n.indexOf(q) >= 0 ? '' : 'none';
+	}
+}
+</script>
+<%+footer%>

@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "daily": {
+    "domain_allow": [],
+    "domain_block": [],
+    "ip_allow": [],
+    "ip_block": [],
+    "ip6_allow": [],
+    "ip6_block": []
+  },
+  "video": {
+    "domain_allow": [],
+    "domain_block": [],
+    "ip_allow": [],
+    "ip_block": [],
+    "ip6_allow": [],
+    "ip6_block": []
+  }
+}

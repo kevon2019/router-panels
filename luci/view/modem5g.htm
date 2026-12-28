@@ -1,0 +1,65 @@
+<%+header%>
+
+<h2 name="content"><%:5G 上网卡（USB Modem）%></h2>
+
+<%
+	local sys  = require "luci.sys"
+	local disp = require "luci.dispatcher"
+
+	local function sh(cmd)
+		return ((sys.exec(cmd .. " 2>&1") or ""):gsub("%s+$", ""))
+	end
+
+	local usb   = sh("lsusb -d 05c6:9063")
+	local model = sh("for d in /sys/bus/usb/devices/*/idProduct; do [ \"$(cat $d 2>/dev/null)\" = \"9063\" ] && cat $(dirname $d)/product 2>/dev/null; done")
+	local usb0  = sh("cat /sys/class/net/usb0/carrier 2>/dev/null")
+	local usb0ip = sh("ip -4 -o addr show usb0 2>/dev/null | awk \"{print \\$4}\"")
+	local wwan  = sh("ls /dev/cdc-wdm0 2>/dev/null")
+	local st    = sh("ifstatus Wan5G 2>/dev/null | grep -E \"\\\"up\\\"|\\\"address\\\"\" | head -2")
+	local resets = sh("dmesg | grep -c \"usb0: register\")")
+	local act   = disp.build_url("admin/network/modem5g/action")
+	local self  = disp.build_url("admin/network/modem5g")
+%>
+
+<div class="cbi-map">
+	<h2><%:USB 5G 模块%></h2>
+	<div class="cbi-map-descr">
+		<%:用于管理高通 X55 等 USB 5G 上网卡：查看设备状态、手动拨号/断开，并作为负载均衡成员。%>
+	</div>
+
+	<fieldset class="cbi-section">
+		<legend><%:硬件状态%></legend>
+		<table class="table">
+			<tr><td style="width:30%"><%:USB 设备%></td>
+			    <td><%=usb ~= "" and usb or "未检测到（05c6:9063）"%></td></tr>
+			<tr><td><%:模块型号%></td><td><%=model ~= "" and model or "-"%></td></tr>
+			<tr><td><%:网卡节点%></td>
+			    <td><%=usb0 ~= "" and ("usb0 / carrier=" .. usb0) or "usb0 不存在"%></td></tr>
+			<tr><td><%:当前 IP%></td><td><%=usb0ip ~= "" and usb0ip or "无"%></td></tr>
+			<tr><td><%:QMI 节点%></td><td><%=wwan ~= "" and wwan or "/dev/cdc-wdm0 不存在（当前为 RNDIS 模式）"%></td></tr>
+			<tr><td><%:USB 复位次数%></td><td><%=resets%></td></tr>
+		</table>
+	</fieldset>
+
+	<fieldset class="cbi-section">
+		<legend><%:接口状态 Wan5G%></legend>
+		<pre style="font-size:12px;background:#f6f8fa;padding:.6em;border-radius:4px"><%=st ~= "" and st or "接口未启动"%></pre>
+		<div style="margin-top:1em">
+			<a class="cbi-button cbi-button-apply" href="<%=act%>?action=up"><%:连接%></a>
+			<a class="cbi-button cbi-button-reset" href="<%=act%>?action=down"><%:断开%></a>
+			<a class="cbi-button" href="<%=act%>?action=redial"><%:重拨%></a>
+			<a class="cbi-button" href="<%=self%>"><%:刷新%></a>
+		</div>
+	</fieldset>
+
+	<fieldset class="cbi-section">
+		<legend><%:说明%></legend>
+		<div class="cbi-map-descr">
+			<p><%:当前模块以 RNDIS（cdc_ether → usb0）模式枚举，接口 Wan5G 使用 DHCP 方式获取运营商分配的地址。%></p>
+			<p><%:若插入 SIM 后模块切换为 QMI 模式（出现 /dev/cdc-wdm0），可将接口协议改为 QMI、设备填 /dev/cdc-wdm0，并用“网络 → 接口”页配置 APN。%></p>
+			<p><%:该接口已作为成员加入 mwan3 的 balanced 策略；接口在线后会自动参与双线/三线负载均衡。%></p>
+		</div>
+	</fieldset>
+</div>
+
+<%+footer%>

@@ -1,0 +1,85 @@
+# 直接停用、不再延后启动的旧编排/采集残留与会回写开机项的厂商服务。
+# - bootchain/boot-capture/mwan3-bootfix：与新编排器重复
+# - istore-guard：每次启动 sed 改写 /etc/init.d/tasks 并重新 enable tasks
+# - autoreboot：每次启动改写 crontab（enable=0）
+# - linkeasefull：每次启动强制 uci enabled=1 并 restart linkease-app-entry
+# - a_bxplug-ctrl：当前二进制缺 libuci.so，起不来
+bootchain
+boot-capture
+mwan3-bootfix
+istore-guard
+autoreboot
+linkeasefull
+a_bxplug-ctrl
+mia
+usb_printer
+msd_lite
+xupnpd
+claude
+codex
+kimi
+opencode
+openclawmgr
+picoclaw
+
+# 2026-12-25: stock init scripts return non-zero when disabled (hyfi libs absent / not FTM),
+# causing boot-orchestrator retries; not used on this router.
+hyfi-bridging
+diag_socket_app
+
+# 2026-12-26: OpenBox is the only proxy data plane. SSR Plus+ has no main node
+# and used to be started by defer.list; its hotplug and init now also refuse to
+# start while Open-Box is running. Keep it out of rc.d/defer regeneration.
+shadowsocksr
+z_bxcfg
+ddnsto
+natpierce
+frpc
+frps
+npc
+nps
+zeta_frpc
+zeta_frps
+lucky
+zerotier
+socat
+arpbind
+etherwake
+webrestriction
+timecontrol
+weburl
+nlbwmon
+collectd
+autotimeset
+ntpdate
+vsftpd
+hd-idle
+cupsd
+udpxy
+airconnect
+aria2
+qbittorrent
+qbittorrent_ee
+transmission
+alist
+openlist
+cloudreve
+clouddrive2
+baidupcs-web
+aliyundrive-webdav
+gowebdav
+rclone
+kodexplorer
+fastnet
+agentflow
+qiyougamebooster
+pushbot
+serverchan
+cpulimit
+floatip
+nut-server
+nut-monitor
+nut-cgi
+ups-manager
+lingti_luci
+uwsgi

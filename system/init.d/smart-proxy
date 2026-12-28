@@ -1,0 +1,22 @@
+#!/bin/sh /etc/rc.common
+# Smart Proxy Control Panel -- OpenBox redirect-mode routing overlay panel.
+USE_PROCD=1
+START=99
+STOP=10
+
+start_service() {
+	procd_open_instance
+	# This kernel has no madvise(2); V8 (even --jitless) needs the userspace
+	# shim and must not run the idle/concurrent GC that hits it.
+	procd_set_param command /mnt/apps/dsh/bin/node --jitless --no-memory-reducer --no-concurrent-marking --no-concurrent-sweeping --max-old-space-size=128 /mnt/data/smart-proxy/server.mjs
+	# This kernel has no madvise(2); V8 (even --jitless) needs the userspace shim.
+	if [ -f /mnt/apps/dsh/libmadvfix.so ]; then
+		procd_set_param env SPLM_ROOT=/mnt/data/smart-proxy SPLM_PORT=3037 PATH=/mnt/apps/dsh/bin:/mnt/apps/musl/bin:/usr/sbin:/usr/bin:/sbin:/bin TZ=Asia/Shanghai HOME=/ LD_PRELOAD=/mnt/apps/dsh/libmadvfix.so
+	else
+		procd_set_param env SPLM_ROOT=/mnt/data/smart-proxy SPLM_PORT=3037 PATH=/mnt/apps/dsh/bin:/mnt/apps/musl/bin:/usr/sbin:/usr/bin:/sbin:/bin TZ=Asia/Shanghai HOME=/
+	fi
+	procd_set_param respawn 3600 5 0
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}

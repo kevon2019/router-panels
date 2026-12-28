@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QWRT 外网访问控制台</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>QWRT 外网访问控制台</h1>
+      <p class="subtitle">三条 WAN · IPv6 AAAA · 反向代理 · 防火墙 · iStore 应用</p>
+    </div>
+    <div class="top-actions">
+      <span class="pill pill-lan">LAN / Tailscale / CF 隧道</span>
+      <button id="refreshBtn" class="btn btn-ghost" type="button">刷新</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="alerts" class="alerts"></div>
+
+    <nav id="tabs" class="tabs" aria-label="功能分区">
+      <button class="tab active" type="button" data-tab="overview">概览</button>
+      <button class="tab" type="button" data-tab="services">应用服务</button>
+      <button class="tab" type="button" data-tab="istore">iStore</button>
+      <button class="tab" type="button" data-tab="mappings">外网映射</button>
+      <button class="tab" type="button" data-tab="lines">线路</button>
+      <button class="tab" type="button" data-tab="firewall">防火墙</button>
+      <button class="tab" type="button" data-tab="maintenance">备份/修复</button>
+    </nav>
+
+    <section class="tab-panel active" id="tab-overview">
+      <section id="summary" class="summary-grid" aria-label="概览"></section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>公网入口</h2>
+          <span class="hint">AAAA 为 IPv6 直连；CF 双栈备用经 Cloudflare Tunnel</span>
+        </div>
+        <div id="entries" class="entries"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>WAN 与通配 AAAA</h2>
+          <span class="hint"><span id="ddnsRecord">*.v6.example.com</span> · TTL 60s</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>WAN</th><th>IPv6 接口</th><th>当前 IPv6</th><th>AAAA 状态</th><th>最近动作</th></tr>
+            </thead>
+            <tbody id="wans"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="two-col">
+        <section class="card">
+          <div class="card-head">
+            <h2>Tailscale 私有访问</h2>
+            <span class="hint">子网路由 192.168.1.0/24</span>
+          </div>
+          <div id="tailscale"></div>
+        </section>
+        <section class="card">
+          <div class="card-head">
+            <h2>TLS 证书</h2>
+            <span class="hint">ACME DNS-01</span>
+          </div>
+          <div id="cert"></div>
+        </section>
+      </div>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>当前放行端口</h2>
+          <span class="hint">WAN 侧实际生效的 TCP/UDP 端口</span>
+        </div>
+        <div id="overviewFirewall" class="ports"></div>
+      </section>
+    </section>
+
+    <section class="tab-panel" id="tab-services">
+      <section class="card">
+        <div class="card-head">
+          <h2>已添加 / 已发现的应用</h2>
+          <span class="hint">内置应用和自定义应用都会显示在这里</span>
+        </div>
+        <div id="apps" class="apps-grid"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Cloudflare Tunnel 映射</h2>
+          <button id="cfSyncBtn" class="btn" type="button">一键同步到面板</button>
+        </div>
+        <div class="hint mb-8" id="cfSyncInfo">读取 Cloudflare 活动隧道里的公网入口 → 内部服务映射。</div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>公网入口</th><th>内部服务</th><th>面板应用</th></tr></thead>
+            <tbody id="cfTable"></tbody>
+          </table>
+        </div>
+        <div class="hint mt-10">同步只会把这些内部服务写入面板的应用列表，不会修改 Cloudflare Tunnel 的映射配置，也不会自动新建公网映射。</div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>添加自定义应用/服务</h2>
+          <span class="hint">用于面板入口展示、映射表单和防火墙引用</span>
+        </div>
+        <form id="appForm" class="form-grid">
+          <label>名称<input id="appName" type="text" maxlength="80" required placeholder="例如：飞牛 / qBittorrent"></label>
+          <label>分组<input id="appGroup" type="text" maxlength="40" placeholder="自定义"></label>
+          <label class="span-2">访问地址<input id="appUrl" type="text" placeholder="http://192.168.1.254:5244/"></label>
+          <label class="span-2">说明<input id="appDesc" type="text" maxlength="120" placeholder="用途说明"></label>
+          <label>端口（逗号分隔）<input id="appPorts" type="text" placeholder="5244 或 8123,8080"></label>
+          <div class="form-actions"><button class="btn" type="submit">添加应用</button></div>
+        </form>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>发现路由器上正在监听的服务</h2>
+          <button id="discoverBtn" class="btn btn-ghost" type="button">重新扫描</button>
+        </div>
+        <div class="hint mb-8">可直接把监听端口添加为自定义应用；添加后可继续在“外网映射”中引用。</div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>端口</th><th>绑定地址</th><th>进程</th><th class="right">操作</th></tr></thead>
+            <tbody id="discover"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <section class="tab-panel" id="tab-istore">
+      <section class="card">
+        <div class="card-head">
+          <h2>iStore 检测 / 修复</h2>
+          <span class="hint">应用条目、依赖、配置与页面级健康；调用持久守护执行</span>
+        </div>
+        <div class="actions">
+          <button id="istoreCheckBtn" class="btn" type="button">一键检测</button>
+          <button id="istoreVerifyBtn" class="btn btn-ghost" type="button">页面深度检测</button>
+          <button id="istoreRepairBtn" class="btn btn-ghost" type="button">一键修复</button>
+          <span class="hint">页面深度检测需要当前有 LuCI 登录会话；静态检测随时可用。</span>
+        </div>
+        <section id="istoreSummary" class="summary-grid" aria-label="iStore 状态"></section>
+        <div class="diag-results" id="istoreDiag"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>iStore 备份管理</h2>
+          <span class="hint">iStore 配置、应用配置与元数据；列表支持恢复和删除</span>
+        </div>
+        <div class="actions">
+          <button id="istoreBackupBtn" class="btn" type="button">一键备份 iStore</button>
+          <span class="hint">备份保存在路由器 <code>/mnt/data/v6-access/istore-backups/</code>，权限 600。恢复前会自动再备份当前配置。</span>
+        </div>
+        <div class="table-wrap mt-10">
+          <table>
+            <thead><tr><th>备份文件</th><th>时间</th><th>大小</th><th class="right">操作</th></tr></thead>
+            <tbody id="istoreBackups"></tbody>
+          </table>
+        </div>
+        <p class="hint">备份包含 <code>/etc/istore</code>（含 app.list）、iStore 应用配置和 <code>/usr/lib/opkg/meta</code>；不包含应用安装包/二进制文件。恢复会覆盖对应配置并清理 LuCI/iStore 缓存；已卸载应用的元数据不会重新写回（应用清单可用于重新安装），应用服务需按需重启。</p>
+      </section>
+    </section>
+
+    <section class="tab-panel" id="tab-mappings">
+      <section class="card">
+        <div class="card-head">
+          <h2 id="mappingFormTitle">添加外网映射</h2>
+          <span class="hint">公网入口域名固定为 <code>*.v6.example.com</code></span>
+        </div>
+        <form id="mappingForm" class="form-grid">
+          <input id="mappingId" type="hidden">
+          <label>从应用快速填充<select id="mappingApp"><option value="">— 手动填写 —</option></select></label>
+          <label>名称<input id="mappingName" type="text" maxlength="100" placeholder="例如：OpenList 文件服务"></label>
+          <label>子域名（不含后缀）<input id="mappingLabel" type="text" required placeholder="files"></label>
+          <label>入口线路
+            <select id="mappingWanMode">
+              <option value="inherit">跟随全局线路</option>
+              <option value="auto">自动（按线路评分）</option>
+              <option value="all">全部可用 WAN</option>
+              <option value="Wan10086">Wan10086（移动）</option>
+              <option value="Wan10010">Wan10010（联通）</option>
+              <option value="Wan5G">Wan5G（5G）</option>
+            </select>
+          </label>
+          <label class="span-2">后端地址<input id="mappingBackend" type="text" required placeholder="http://192.168.1.254:5244/"></label>
+          <label class="check-label"><input id="mappingEnabled" type="checkbox" checked> 启用</label>
+          <div class="form-actions">
+            <button class="btn" type="submit">保存映射</button>
+            <button id="mappingCancel" class="btn btn-ghost" type="button">取消编辑</button>
+          </div>
+        </form>
+        <div class="hint mt-10">线路模式影响的是该映射服务的公网 IPv6 入口（AAAA 记录）；不会改变路由器现有的 mwan3 默认出口策略。自动模式使用 <code>wan-scheduler</code> 当前的线路权重/延迟。</div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>映射列表</h2>
+          <span class="hint">AAAA 记录由面板每 60 秒同步</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>域名</th><th>后端</th><th>线路模式</th><th>当前入口</th><th>AAAA</th><th class="right">操作</th></tr>
+            </thead>
+            <tbody id="mappings"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <section class="tab-panel" id="tab-lines">
+      <section class="card">
+        <div class="card-head">
+          <h2>全局入口线路</h2>
+          <span class="hint">作用于“跟随全局线路”的映射</span>
+        </div>
+        <form id="wanPolicyForm" class="inline-form">
+          <label>全局公网入口
+            <select id="wanPolicyMode">
+              <option value="auto">自动（按当前线路评分）</option>
+              <option value="all">全部可用 WAN</option>
+              <option value="Wan10086">Wan10086（移动）</option>
+              <option value="Wan10010">Wan10010（联通）</option>
+              <option value="Wan5G">Wan5G（5G）</option>
+            </select>
+          </label>
+          <button class="btn" type="submit">应用</button>
+          <button id="refreshLinesBtn" class="btn btn-ghost" type="button">刷新线路评分</button>
+        </form>
+        <div class="hint mt-10">“自动”会选择当前权重最高且具备公网 IPv6 的 WAN；Wan5G 无 IPv6 时不会入选。下方评分来自现有 <code>wan-scheduler</code>。</div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>线路状态</h2>
+          <span class="hint" id="bestWan"></span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>线路</th><th>状态</th><th>权重</th><th>延迟</th><th>丢包</th><th>公网 IPv6</th></tr></thead>
+            <tbody id="lines"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>手动切换说明</h2>
+        </div>
+        <div class="hint">
+          这里的“切换”是切换<strong>映射服务的公网入口</strong>：面板会为每条映射改写对应 IPv6 AAAA 记录，让客户端从指定 WAN 进入。
+          若你要切换整个路由器的默认上网出口，现有 <code>mwan3</code>/<code>wan-scheduler</code> 仍在管理默认出口分流；直接改动会与每 60 秒自动调度冲突。
+        </div>
+      </section>
+    </section>
+
+    <section class="tab-panel" id="tab-firewall">
+      <section class="card">
+        <div class="card-head">
+          <h2>WAN 入站防火墙</h2>
+          <span class="hint">面板核心规则已锁定</span>
+        </div>
+        <div id="firewallPolicies" class="ports"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>路由器现有规则</h2>
+          <span class="hint">可直接启停；带“核心”标记的规则不允许关闭</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>名称</th><th>区域</th><th>协议/端口</th><th>来源</th><th>状态</th><th class="right">操作</th></tr></thead>
+            <tbody id="firewallRules"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>自定义放行规则</h2>
+          <span class="hint">只创建 WAN 入站 ACCEPT 规则</span>
+        </div>
+        <form id="fwForm" class="form-grid">
+          <label>规则名称<input id="fwName" type="text" maxlength="80" required placeholder="例如：临时放行 18090"></label>
+          <label>区域<select id="fwZone"><option value="wan">wan</option><option value="usb5g">usb5g（5G）</option></select></label>
+          <label>协议<select id="fwProto"><option value="tcp">tcp</option><option value="udp">udp</option></select></label>
+          <label>端口 / 范围<input id="fwPort" type="text" required placeholder="18090 或 8000-8010"></label>
+          <label>来源 IP/CIDR（可选）<input id="fwSource" type="text" placeholder="例如 2408:.../64"></label>
+          <label>IP 版本<select id="fwFamily"><option value="ipv6">IPv6</option><option value="ipv4">IPv4</option><option value="any">任意</option></select></label>
+          <div class="form-actions"><button class="btn" type="submit">添加放行规则</button></div>
+        </form>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>引用已有应用到防火墙</h2>
+          <span class="hint">一键把应用的监听端口加入 WAN 入站</span>
+        </div>
+        <form id="fwAppForm" class="form-grid">
+          <label>应用<select id="fwAppSelect"></select></label>
+          <label>端口<select id="fwAppPort"></select></label>
+          <label>区域<select id="fwAppZone"><option value="wan">wan</option><option value="usb5g">usb5g（5G）</option></select></label>
+          <label>协议<select id="fwAppProto"><option value="tcp">tcp</option><option value="udp">udp</option></select></label>
+          <div class="form-actions"><button class="btn" type="submit">一键引用放行</button></div>
+        </form>
+        <div class="hint mt-10">注意：直接放行应用监听端口会绕过面板反向代理，请只在应用自己有认证且你确实需要直连时使用。</div>
+      </section>
+    </section>
+
+    <section class="tab-panel" id="tab-maintenance">
+      <section class="card">
+        <div class="card-head">
+          <h2>Tailscale / 面板配置备份</h2>
+          <span class="hint">本地 tar.gz，含凭证、证书、Nginx、防火墙、Tailscale 配置；列表支持恢复和删除</span>
+        </div>
+        <div class="actions">
+          <button id="backupBtn" class="btn" type="button">一键备份面板配置</button>
+          <span class="hint">备份保存在路由器 <code>/mnt/data/v6-access/backups/</code>，权限 600。恢复前会自动再备份当前配置。</span>
+        </div>
+        <div class="table-wrap mt-10">
+          <table>
+            <thead><tr><th>备份文件</th><th>时间</th><th>大小</th><th class="right">操作</th></tr></thead>
+            <tbody id="backups"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>一键检测 / 修复面板</h2>
+          <span class="hint">检查代理、AAAA、防火墙、证书、Tailscale、映射后端</span>
+        </div>
+        <div class="actions">
+          <button id="checkBtn" class="btn" type="button">一键检测</button>
+          <button id="repairBtn" class="btn btn-ghost" type="button">一键修复</button>
+          <button id="syncBtn" class="btn btn-ghost" type="button">同步全部 AAAA</button>
+          <button id="reloadProxyBtn" class="btn btn-ghost" type="button">重载 Nginx 反代</button>
+        </div>
+        <div id="diagActions" class="diag-actions"></div>
+        <div id="diagResults" class="diag-results"></div>
+      </section>
+    </section>
+
+    <footer>
+      LAN / Tailscale / Cloudflare Tunnel 管理面板。密码文件：<code>/mnt/data/v6-access/panel-auth.txt</code>。备份包含敏感信息，请妥善保管。
+    </footer>
+  </main>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/app.js"></script>
+</body>
+</html>

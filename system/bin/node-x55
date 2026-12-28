@@ -1,0 +1,4 @@
+#!/bin/sh
+# 路由器上的 Node 24（musl 1.2.5 动态加载器；本内核禁用 V8 JIT，统一 --jitless）
+exec /mnt/apps/musl/lib/ld-musl-aarch64.so.1 --library-path /mnt/apps/lib:/mnt/apps/musl/lib \
+	/mnt/apps/node2490/bin/node --jitless "$@"

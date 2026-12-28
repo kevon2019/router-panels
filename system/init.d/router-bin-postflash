@@ -1,0 +1,15 @@
+#!/bin/sh /etc/rc.common
+# 首启恢复：U-Boot .bin 刷入后，如果 NAND 配置在跑且 auto-restore 标记存在，
+# 后台检查 sda1 overlay / sda2 payload，恢复后自动重启。
+# 只跑一次；无标记立即退出，不影响正常启动。
+START=02
+STOP=01
+
+start() {
+	[ -x /usr/sbin/router-bin-postflash.sh ] || return 0
+	( /usr/sbin/router-bin-postflash.sh ) &
+}
+
+stop() {
+	:
+}

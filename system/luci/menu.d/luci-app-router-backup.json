@@ -1,0 +1,13 @@
+{
+	"admin/system/router_backup": {
+		"title": "备份与恢复",
+		"order": 90,
+		"action": {
+			"type": "view",
+			"path": "router_backup/overview"
+		},
+		"depends": {
+			"acl": [ "luci-app-router-backup" ]
+		}
+	}
+}
