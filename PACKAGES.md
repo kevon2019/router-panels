@@ -1,7 +1,7 @@
 # 安装包（IPK / APK）
 
-- 版本：`2026.12.29-r1`
-- Release：<https://github.com/kevon2019/router-panels/releases/tag/v2026.12.29>
+- 版本：`2027.01.01-r1`
+- Release：<https://github.com/kevon2019/router-panels/releases/tag/v2027.01.01>
 - 构建源：本仓库 `main` 分支（脱敏后的面板/脚本/二进制）
 - 适用：QWRT 25.12 / OpenWrt；`.ipk` 供 `opkg`，`.apk` 供 **apk-tools 3**（新版本 OpenWrt）
 - APK 签名公钥：[router-panels.rsa.pub](router-panels.rsa.pub)
@@ -9,7 +9,7 @@
 > 本仓库 `router-panels` 是公开仓库；敏感的路由器备份仓库 `router-backup` 保持私有。
 > 安装包只包含面板与系统集成文件，不包含 token、密码、`data.db`、用户配置、运行日志和备份。
 
-## 17 个安装包
+## 18 个安装包
 
 | # | 功能 | 包名 | 架构 | 主要依赖 |
 |---|---|---|---|---|
@@ -30,11 +30,12 @@
 | 15 | Portainer Docker 管理面板 | `luci-app-docker-panel` | all / noarch | `luci-base`, `luci-compat`, `dockerd` |
 | 16 | Quick File Manager | `luci-app-quickfile` | `aarch64_cortex-a53` / noarch | `luci-base`, `luci-compat`, `uhttpd`, `liblzma`, `libgcc1` |
 | 17 | File Browser | `filebrowser-panel` | `aarch64_cortex-a53` / noarch | `libc` |
+| 18 | DSH Token Plan 订阅面板（DSH 插件） | `dsh-tokenplan` | all / noarch | `libc`；需要目标机已有 DSH 与 web profile |
 
 文件名：
 
-- IPK：`<包名>_2026.12.29-r1_<all|aarch64_cortex-a53>.ipk`
-- APK：`<包名>-2026.12.29-r1.apk`
+- IPK：`<包名>_2027.01.01-r1_<all|aarch64_cortex-a53>.ipk`
+- APK：`<包名>-2027.01.01-r1.apk`
 - 另附 `SHA256SUMS`、`router-panels.rsa.pub`、`packages.json`。
 
 ## 安装顺序
@@ -43,12 +44,12 @@
 
 ```sh
 # 隐私/拦截：先规则数据，再控制面板
-opkg install ./luci-app-privacy-adblock_2026.12.29-r1_all.ipk
-opkg install ./luci-app-privacy-panel_2026.12.29-r1_all.ipk
+opkg install ./luci-app-privacy-adblock_2027.01.01-r1_all.ipk
+opkg install ./luci-app-privacy-panel_2027.01.01-r1_all.ipk
 
 # 智能分流：先应用库模块，再控制面板
-opkg install ./luci-app-smart-proxy-apps_2026.12.29-r1_all.ipk
-opkg install ./luci-app-smart-proxy_2026.12.29-r1_all.ipk
+opkg install ./luci-app-smart-proxy-apps_2027.01.01-r1_all.ipk
+opkg install ./luci-app-smart-proxy_2027.01.01-r1_all.ipk
 ```
 
 APK 同理（先安装依赖包，或用 `apk add` 同时传入两个本地文件）：
@@ -56,8 +57,8 @@ APK 同理（先安装依赖包，或用 `apk add` 同时传入两个本地文�
 ```sh
 mkdir -p /etc/apk/keys
 cp router-panels.rsa.pub /etc/apk/keys/
-apk add ./luci-app-privacy-adblock-2026.12.29-r1.apk
-apk add ./luci-app-privacy-panel-2026.12.29-r1.apk
+apk add ./luci-app-privacy-adblock-2027.01.01-r1.apk
+apk add ./luci-app-privacy-panel-2027.01.01-r1.apk
 ```
 
 > `opkg` 不会自动从下载目录解析同批本地包，其他包请逐个安装；需要依赖包的先装依赖。
@@ -70,16 +71,34 @@ apk add ./luci-app-privacy-panel-2026.12.29-r1.apk
 ```sh
 mkdir -p /etc/apk/keys
 cp router-panels.rsa.pub /etc/apk/keys/
-apk add ./<包名>-2026.12.29-r1.apk
+apk add ./<包名>-2027.01.01-r1.apk
 ```
 
 不想导入公钥时也可以使用：
 
 ```sh
-apk add --allow-untrusted ./<包名>-2026.12.29-r1.apk
+apk add --allow-untrusted ./<包名>-2027.01.01-r1.apk
 ```
 
 要求目标机使用 **apk-tools 3**（`/sbin/apk` 支持 `mkpkg`/`adbsign` 的新版本 OpenWrt）。
+
+## DSH Token Plan 插件包
+
+`dsh-tokenplan` 是 DSH 插件，不是 LuCI 页面；安装后的入口在 DSH Web 的 **设置 → Web 扩展 → Token Plan 订阅**。
+
+- 包内提供 `/usr/bin/dsh-tokenplan-install` 和 `/usr/share/router-panels/dsh-tokenplan/source`。
+- post-install 会自动执行 `dsh plugin --profile web add /usr/share/router-panels/dsh-tokenplan/source`，把 `@local/dsh-tokenplan` 加入现有 web profile 的依赖和 `dsh.profile.bundles`。
+- pre-remove 会执行 `dsh plugin --profile web remove @local/dsh-tokenplan`，避免卸载后 DSH profile 残留失效插件。
+- 如果目标机没有 DSH，或 web profile 尚未初始化，安装脚本会跳过注册并打印提示；启动 DSH 后执行：
+
+  ```sh
+  dsh-tokenplan-install install
+  DSH_TOKENPLAN_PROFILE=<profile> dsh-tokenplan-install install
+  ```
+
+- 非默认 DSH 安装位置可用 `DSH_HOME`、`DSH_BIN` 覆盖；`dsh-tokenplan-install status` 可查看当前识别结果。
+- 安装或卸载后刷新 DSH 页面；若入口未出现，重启 `/etc/init.d/dsh-web`。
+- 插件包不包含 DSH/Node 运行时；DSH Web 与 CLI 仍在 `/mnt/apps/dsh`。helper 会根据本机 DSH 环境设置 QWRT 所需的运行时兼容变量。
 
 ## 安装后启用
 
@@ -98,6 +117,7 @@ apk add --allow-untrusted ./<包名>-2026.12.29-r1.apk
 | `luci-app-docker-panel` | `/etc/init.d/dockerd enable && /etc/init.d/dockerd start` |
 | `luci-app-quickfile` | `/etc/init.d/quickfile enable && start`；`/etc/init.d/nginx enable && start` |
 | `filebrowser-panel` | `/etc/init.d/filebrowser enable && start` |
+| `dsh-tokenplan` | 安装后自动注册到 DSH web profile；刷新 DSH 页面或重启 `/etc/init.d/dsh-web`；状态检查 `/usr/bin/dsh-tokenplan-install status` |
 | 其他 | 仅 LuCI 面板/脚本，无独立服务 |
 
 隐私/拦截面板在安装后**不会自动修改防火墙、dnsmasq 或下载清单**。完整启用方式：
@@ -136,6 +156,7 @@ sh /usr/share/router-panels/privacy-panel/source/deploy.sh
 ## 运行前置条件（不随包提供）
 
 - DSH 面板：`/mnt/apps/dsh/run-web.sh`
+- DSH Token Plan 插件：DSH 运行时（默认 `/mnt/apps/dsh/global/bin/dsh`）及已初始化的 web profile；`dsh-tokenplan` 包本身不包含 Node/DSH
 - 5G：`/mnt/apps/node2490/bin/node`（`/usr/bin/node-x55` 包装）、5G 模组驱动
 - 智能分流 / v6 / 隐私 AI / AI 工作台：Node 运行时
   - 智能分流、v6：`/mnt/apps/dsh/bin/node`
@@ -174,3 +195,4 @@ sha256sum -c SHA256SUMS
 - `filebrowser-panel` 的上游 v2.63.23 已归档，不再接收安全修复；公网暴露前请加 Access 等认证层。
 - `luci-app-privacy-panel` 使用 iptables；纯 nftables 系统需要自行适配。
 - 卸载覆盖型包后，基础包的同名 init 可能缺失；重装基础包即可恢复。
+- `dsh-tokenplan` 的真实服务商额度 API 尚未用云账号/API Key 线上实测；首次使用需在 DSH 页面填入凭据。

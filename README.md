@@ -1,9 +1,9 @@
 # QWRT / OpenWrt 自研工具与面板
 
-本仓库由路由器上的 DSH 定时任务自动同步，内容为部署在本机 QWRT 路由器上的 17 个工具/面板（含 2 个第三方集成管理面板）、LuCI 集成和开机/守护脚本。
+本仓库由路由器上的 DSH 定时任务自动同步，内容为部署在本机 QWRT 路由器上的 17 个工具/面板（含 2 个第三方集成管理面板）、LuCI 集成、开机/守护脚本，以及 1 个 DSH 插件。
 
-第 1–17 项均提供 `.ipk`（opkg）与 `.apk`（apk-tools 3）安装包，发布在
-[Releases v2026.12.29](https://github.com/kevon2019/router-panels/releases/tag/v2026.12.29)。
+第 1–17 项和 DSH 插件均提供 `.ipk`（opkg）与 `.apk`（apk-tools 3）安装包，发布在
+[Releases v2027.01.01](https://github.com/kevon2019/router-panels/releases/tag/v2027.01.01)。
 包清单、依赖、安装顺序、配置保护与运行前置条件见 [PACKAGES.md](PACKAGES.md)；
 APK 签名公钥为 [router-panels.rsa.pub](router-panels.rsa.pub)。
 
@@ -33,7 +33,7 @@ APK 签名公钥为 [router-panels.rsa.pub](router-panels.rsa.pub)。
 
 ## DSH 插件
 
-- [`plugins/dsh-tokenplan/`](plugins/dsh-tokenplan/)：DSH Token Plan 订阅/额度面板，支持国内 10 家服务商，凭据保存在 DSH 凭据库。离线验证通过；各家云账号/API Key 的线上额度尚未实测，使用前请按插件 README 在页面配置。
+- [`plugins/dsh-tokenplan/`](plugins/dsh-tokenplan/)：DSH Token Plan 订阅/额度面板，支持国内 10 家服务商，凭据保存在 DSH 凭据库。离线验证通过；各家云账号/API Key 的线上额度尚未实测，使用前请按插件 README 在页面配置。对应安装包 `dsh-tokenplan` 安装后会自动注册到 DSH web profile。
 
 ## 目录
 
@@ -65,15 +65,16 @@ APK 签名公钥为 [router-panels.rsa.pub](router-panels.rsa.pub)。
 
 ## 安装包（IPK / APK）
 
-- 发布页：<https://github.com/kevon2019/router-panels/releases/tag/v2026.12.29>
+- 发布页：<https://github.com/kevon2019/router-panels/releases/tag/v2027.01.01>
 - 包清单、依赖、安装顺序、服务启用、`Replaces` 与运行时要求：[PACKAGES.md](PACKAGES.md)
 - APK 签名公钥：[router-panels.rsa.pub](router-panels.rsa.pub)（放到 `/etc/apk/keys/`，或使用 `apk add --allow-untrusted`）
-- 版本：`2026.12.29-r1`；共 17 个功能包，每个包同时提供 `.ipk` 与 `.apk`
+- 版本：`2027.01.01-r1`；共 18 个功能包（17 个面板/系统包 + `dsh-tokenplan`），每个包同时提供 `.ipk` 与 `.apk`
 - 安装包由本仓库脱敏内容构建，不包含凭据、数据库、运行数据、Node/OpenBox/nginx/cloudflared/tailscale 等运行时
 - 安装不会覆盖已有 `/etc/config/*`；默认配置放在 `/usr/share/router-panels/<包>/defaults/`，缺失时才复制
 - 部分包通过 `Replaces` 覆盖基础包的同名 init（cloudflared/dockerd/tailscaled/nginx/filebrowser），安装前请备份
 - `luci-app-quickfile`、`filebrowser-panel` 含 aarch64 二进制，仅适用于 aarch64；其余为 `all/noarch`
 - 隐私/拦截与智能分流的两个依赖顺序：先装 `luci-app-privacy-adblock` 再装 `luci-app-privacy-panel`；先装 `luci-app-smart-proxy-apps` 再装 `luci-app-smart-proxy`
+- `dsh-tokenplan` 安装时需要目标机已有 DSH 与 web profile；post-install 自动执行 `dsh plugin --profile web add`，卸载前自动移除。未自动注册时运行 `/usr/bin/dsh-tokenplan-install install`
 
 ## 安装
 

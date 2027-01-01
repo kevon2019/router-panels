@@ -9,6 +9,19 @@
 - DSH：**Plugins → Add plugin**，选择本目录；或在终端中把本目录作为本地插件安装到当前 profile（具体命令以当前 DSH 版本的 Plugins 界面为准）。
 - 安装后确认插件条目 `@local/dsh-tokenplan` 已启用，刷新 DSH Web GUI；入口在「设置 → Web 扩展 → Token Plan 订阅」。
 
+### OpenWrt ipk / apk 一键安装包
+
+- `router-panels` 的 GitHub Release 同时提供 `dsh-tokenplan` 的 `.ipk`（opkg）与 `.apk`（apk-tools 3）安装包。
+- 安装包会在目标机已有 DSH 时，自动通过 `dsh plugin --profile web add` 把本插件注册到 web profile；卸载前自动从 profile 移除。插件源码位于 `/usr/share/router-panels/dsh-tokenplan/source`。
+- 若安装时 DSH profile 还不存在，或需要注册到其他 profile，可手动执行：
+
+  ```sh
+  dsh-tokenplan-install install
+  DSH_TOKENPLAN_PROFILE=<profile> dsh-tokenplan-install install
+  ```
+
+- 安装或卸载后刷新 DSH Web 页面；若入口未出现，重启 `dsh-web`。安装包不包含 DSH/Node 运行时。
+
 ## 页面内容
 
 - **订阅额度卡片**：国内常见 10 家 Token Plan 的总额、已用、剩余、重置时间、套餐状态和模型 API Base URL。
