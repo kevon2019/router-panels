@@ -68,7 +68,8 @@ APK 签名公钥为 [router-panels.rsa.pub](router-panels.rsa.pub)。
 - 发布页：<https://github.com/kevon2019/router-panels/releases/tag/v2027.01.01>
 - 包清单、依赖、安装顺序、服务启用、`Replaces` 与运行时要求：[PACKAGES.md](PACKAGES.md)
 - APK 签名公钥：[router-panels.rsa.pub](router-panels.rsa.pub)（放到 `/etc/apk/keys/`，或使用 `apk add --allow-untrusted`）
-- 版本：`2027.01.01-r1`；共 18 个功能包（17 个面板/系统包 + `dsh-tokenplan`），每个包同时提供 `.ipk` 与 `.apk`
+- 版本：`dsh-tokenplan` 为 `2027.01.01-r1`，其余 17 个既有功能包沿用 `2026.12.29-r1`；共 18 个功能包（17 个面板/系统包 + `dsh-tokenplan`），每个包同时提供 `.ipk` 与 `.apk`
+- 本 Release 新增 `dsh-tokenplan`；另 17 个包与 `v2026.12.29` 相同
 - 安装包由本仓库脱敏内容构建，不包含凭据、数据库、运行数据、Node/OpenBox/nginx/cloudflared/tailscale 等运行时
 - 安装不会覆盖已有 `/etc/config/*`；默认配置放在 `/usr/share/router-panels/<包>/defaults/`，缺失时才复制
 - 部分包通过 `Replaces` 覆盖基础包的同名 init（cloudflared/dockerd/tailscaled/nginx/filebrowser），安装前请备份

@@ -1,8 +1,8 @@
 # 安装包（IPK / APK）
 
-- 版本：`2027.01.01-r1`
+- 版本：`dsh-tokenplan` 为 `2027.01.01-r1`；其余 17 个既有功能包沿用 `2026.12.29-r1`
 - Release：<https://github.com/kevon2019/router-panels/releases/tag/v2027.01.01>
-- 构建源：本仓库 `main` 分支（脱敏后的面板/脚本/二进制）
+- 构建源：本仓库 `main` 分支（脱敏后的面板/脚本/二进制）；`dsh-tokenplan` 构建自提交 `35d4e408306e76e349e3f9840e18624c0a1bb0e0`，其余 17 个包沿用 `v2026.12.29`（提交 `81556c236274294f56a4384309ddcd3312952270`）
 - 适用：QWRT 25.12 / OpenWrt；`.ipk` 供 `opkg`，`.apk` 供 **apk-tools 3**（新版本 OpenWrt）
 - APK 签名公钥：[router-panels.rsa.pub](router-panels.rsa.pub)
 
@@ -10,6 +10,8 @@
 > 安装包只包含面板与系统集成文件，不包含 token、密码、`data.db`、用户配置、运行日志和备份。
 
 ## 18 个安装包
+
+> 本 Release 新增 `dsh-tokenplan`（`2027.01.01-r1`）；其余 17 个既有包从 `v2026.12.29` 原样带入，版本保持 `2026.12.29-r1`。
 
 | # | 功能 | 包名 | 架构 | 主要依赖 |
 |---|---|---|---|---|
@@ -34,8 +36,8 @@
 
 文件名：
 
-- IPK：`<包名>_2027.01.01-r1_<all|aarch64_cortex-a53>.ipk`
-- APK：`<包名>-2027.01.01-r1.apk`
+- 17 个既有包：IPK `<包名>_2026.12.29-r1_<all|aarch64_cortex-a53>.ipk`；APK `<包名>-2026.12.29-r1.apk`
+- `dsh-tokenplan`：IPK `dsh-tokenplan_2027.01.01-r1_all.ipk`；APK `dsh-tokenplan-2027.01.01-r1.apk`
 - 另附 `SHA256SUMS`、`router-panels.rsa.pub`、`packages.json`。
 
 ## 安装顺序
@@ -44,12 +46,12 @@
 
 ```sh
 # 隐私/拦截：先规则数据，再控制面板
-opkg install ./luci-app-privacy-adblock_2027.01.01-r1_all.ipk
-opkg install ./luci-app-privacy-panel_2027.01.01-r1_all.ipk
+opkg install ./luci-app-privacy-adblock_2026.12.29-r1_all.ipk
+opkg install ./luci-app-privacy-panel_2026.12.29-r1_all.ipk
 
 # 智能分流：先应用库模块，再控制面板
-opkg install ./luci-app-smart-proxy-apps_2027.01.01-r1_all.ipk
-opkg install ./luci-app-smart-proxy_2027.01.01-r1_all.ipk
+opkg install ./luci-app-smart-proxy-apps_2026.12.29-r1_all.ipk
+opkg install ./luci-app-smart-proxy_2026.12.29-r1_all.ipk
 ```
 
 APK 同理（先安装依赖包，或用 `apk add` 同时传入两个本地文件）：
@@ -57,8 +59,8 @@ APK 同理（先安装依赖包，或用 `apk add` 同时传入两个本地文�
 ```sh
 mkdir -p /etc/apk/keys
 cp router-panels.rsa.pub /etc/apk/keys/
-apk add ./luci-app-privacy-adblock-2027.01.01-r1.apk
-apk add ./luci-app-privacy-panel-2027.01.01-r1.apk
+apk add ./luci-app-privacy-adblock-2026.12.29-r1.apk
+apk add ./luci-app-privacy-panel-2026.12.29-r1.apk
 ```
 
 > `opkg` 不会自动从下载目录解析同批本地包，其他包请逐个安装；需要依赖包的先装依赖。
@@ -71,13 +73,13 @@ apk add ./luci-app-privacy-panel-2027.01.01-r1.apk
 ```sh
 mkdir -p /etc/apk/keys
 cp router-panels.rsa.pub /etc/apk/keys/
-apk add ./<包名>-2027.01.01-r1.apk
+apk add ./dsh-tokenplan-2027.01.01-r1.apk
 ```
 
 不想导入公钥时也可以使用：
 
 ```sh
-apk add --allow-untrusted ./<包名>-2027.01.01-r1.apk
+apk add --allow-untrusted ./dsh-tokenplan-2027.01.01-r1.apk
 ```
 
 要求目标机使用 **apk-tools 3**（`/sbin/apk` 支持 `mkpkg`/`adbsign` 的新版本 OpenWrt）。
@@ -86,7 +88,7 @@ apk add --allow-untrusted ./<包名>-2027.01.01-r1.apk
 
 `dsh-tokenplan` 是 DSH 插件，不是 LuCI 页面；安装后的入口在 DSH Web 的 **设置 → Web 扩展 → Token Plan 订阅**。
 
-- 包内提供 `/usr/bin/dsh-tokenplan-install` 和 `/usr/share/router-panels/dsh-tokenplan/source`。
+- 包内提供 `/usr/bin/dsh-tokenplan-install` 和 `/usr/share/router-panels/dsh-tokenplan/source`；版本为 `2027.01.01-r1`。
 - post-install 会自动执行 `dsh plugin --profile web add /usr/share/router-panels/dsh-tokenplan/source`，把 `@local/dsh-tokenplan` 加入现有 web profile 的依赖和 `dsh.profile.bundles`。
 - pre-remove 会执行 `dsh plugin --profile web remove @local/dsh-tokenplan`，避免卸载后 DSH profile 残留失效插件。
 - 如果目标机没有 DSH，或 web profile 尚未初始化，安装脚本会跳过注册并打印提示；启动 DSH 后执行：
