@@ -1,9 +1,10 @@
 #!/bin/sh
 # =============================================================================
 # 核心链路守护狗（procd 独立服务）
-# 只修复：WiFi / WAN 拨号 / mwan3 / CF 隧道 / DSH 面板 / OpenBox 内核与面板
+# 只修复：WiFi 射频与信道 / LuCI 登录链路 / WAN 拨号 / mwan3 / CF 隧道 / DSH 面板 / OpenBox 内核与面板
 # 不主动拉起用户软件（避免覆盖用户手动停止的状态）。
 # =============================================================================
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
 STATE=/var/run/boot-orchestrator
 LOGDIR=/root/boot-logs
 mkdir -p "$STATE" "$LOGDIR"
@@ -27,7 +28,59 @@ svc_running() { ubus call service list "{\"name\":\"$1\"}" 2>/dev/null | grep -q
 port_listen() { netstat -tln 2>/dev/null | grep -q ":$1 "; }
 pid_running() { pgrep -f "$1" >/dev/null 2>&1; }
 wan_ip() { ip -4 -o addr show "pppoe-$1" 2>/dev/null | grep -q 'inet '; }
-wifi_ok() { pgrep -f hostapd >/dev/null 2>&1 && [ "$(iw dev 2>/dev/null | grep -c 'ssid')" -ge 1 ]; }
+wifi_ssid_up() { iw dev "$1" info 2>/dev/null | grep -q '^[[:space:]]*ssid '; }
+wifi_chan_ok() {
+	case "$1:$2" in
+		wifi0:1|wifi0:2|wifi0:3|wifi0:4|wifi0:5|wifi0:6|wifi0:7|wifi0:8|wifi0:9|wifi0:10|wifi0:11) return 0 ;;
+		wifi1:36|wifi1:40|wifi1:44|wifi1:48|wifi1:52|wifi1:56|wifi1:60|wifi1:64) return 0 ;;
+		wifi2:100|wifi2:104|wifi2:108|wifi2:112|wifi2:116|wifi2:120|wifi2:124|wifi2:128|wifi2:132|wifi2:136|wifi2:140|wifi2:144|wifi2:149|wifi2:153|wifi2:157|wifi2:161|wifi2:165) return 0 ;;
+	esac
+	return 1
+}
+wifi_chan_safe() {
+	case "$1:$2" in
+		wifi0:*) return 0 ;;
+		wifi1:36|wifi1:40|wifi1:44|wifi1:48) return 0 ;;
+		wifi2:149|wifi2:153|wifi2:157|wifi2:161|wifi2:165) return 0 ;;
+	esac
+	return 1
+}
+# 逐射频校验：信道超出该射频硬件支持范围时立即改回安全值并拉起；
+# 信道合法但 SSID 未就绪时，连续两个周期后只对这块射频执行 wifi up；
+# DFS 信道可能仍在 CAC，避免反复重启干扰雷达检测。
+wifi_check_one() {
+	local radio="$1" iface="$2" def="$3" ch n file
+	ch=$(uci -q get "wireless.$radio.channel" 2>/dev/null)
+	if ! wifi_chan_ok "$radio" "$ch"; then
+		log "$radio 当前信道 ${ch:-空} 不在该射频支持范围，修正为 $def"
+		uci -q set "wireless.$radio.channel=$def"
+		uci -q commit wireless 8>&-
+		/usr/sbin/wifi-op.sh 180 nonblock /sbin/wifi up "$radio" >/dev/null 2>&1 8>&-
+		rm -f "$STATE/wifi-fail-$radio" "$STATE/wifi-dfs-$radio"
+		return
+	fi
+	if wifi_ssid_up "$iface"; then
+		rm -f "$STATE/wifi-fail-$radio" "$STATE/wifi-dfs-$radio"
+		return
+	fi
+	if ! wifi_chan_safe "$radio" "$ch"; then
+		if [ ! -f "$STATE/wifi-dfs-$radio" ]; then
+			log "$radio 在 DFS 信道 $ch 且 SSID 未就绪，可能 CAC 中，暂不重启"
+			touch "$STATE/wifi-dfs-$radio"
+		fi
+		return
+	fi
+	file="$STATE/wifi-fail-$radio"
+	n=0
+	[ -f "$file" ] && n=$(cat "$file" 2>/dev/null || echo 0)
+	n=$((n + 1))
+	if [ "$n" -ge 2 ]; then
+		log "$radio SSID 未就绪，执行 wifi up $radio"
+		/usr/sbin/wifi-op.sh 180 nonblock /sbin/wifi up "$radio" >/dev/null 2>&1 8>&-
+		n=0
+	fi
+	echo "$n" > "$file"
+}
 ob_ready() {
 	(pid_running '/opt/open-box/bin/sing-box' || pid_running '/opt/open-box/bin/mihomo') &&
 		port_listen 7853 && port_listen 7891
@@ -63,6 +116,125 @@ panel_port() {
 	echo "$p"
 }
 
+LUCI_IP=$(uci -q get network.lan.ipaddr 2>/dev/null)
+[ -n "$LUCI_IP" ] || LUCI_IP=192.168.1.254
+LUCI_SECRET=/etc/boot-watchdog/luci.secret
+LUCI_TMP="$STATE/luci-test"
+(umask 077; mkdir -p "$LUCI_TMP")
+chmod 700 "$LUCI_TMP" 2>/dev/null
+LUCI_TEST_EVERY=2
+login_secret_mtime=0
+[ -r "$LUCI_SECRET" ] && login_secret_mtime=$(stat -c %Y "$LUCI_SECRET" 2>/dev/null || echo 0)
+
+# 实际走一次 LuCI 登录表单（含会话创建与销毁），验证“登录提交”整条链路。
+luci_login_test() {
+	local code sid
+	[ -r "$LUCI_SECRET" ] || return 2
+	rm -f "$LUCI_TMP/jar" "$LUCI_TMP/body"
+	code=$(curl -sS --max-time 20 -L --max-redirs 3 \
+		-A 'boot-watchdog/luci-health' \
+		-c "$LUCI_TMP/jar" -b "$LUCI_TMP/jar" \
+		-H "Referer: http://$LUCI_IP/cgi-bin/luci/" \
+		--data-urlencode "luci_username=router" \
+		--data-urlencode "luci_password@$LUCI_SECRET" \
+		-o "$LUCI_TMP/body" -w '%{http_code}' \
+		"http://$LUCI_IP/cgi-bin/luci/" 2>/dev/null 8>&-)
+	if [ "$code" = "200" ] && grep -q 'sysauth_sso' "$LUCI_TMP/jar" && \
+		! grep -q 'luci_password' "$LUCI_TMP/body"; then
+		sid=$(awk '$6=="sysauth_sso"{print $7}' "$LUCI_TMP/jar" 2>/dev/null | tail -n 1)
+		[ -n "$sid" ] && ubus call session destroy "{\"ubus_rpc_session\":\"$sid\"}" >/dev/null 2>&1 8>&-
+		rm -f "$LUCI_TMP/jar" "$LUCI_TMP/body"
+		return 0
+	fi
+	rm -f "$LUCI_TMP/jar" "$LUCI_TMP/body"
+	return 1
+}
+
+# 直连 uhttpd：只看 302 + sysauth_sso cookie，用于判断是 uhttpd 还是 nginx 层。
+luci_direct_test() {
+	local code sid
+	[ -r "$LUCI_SECRET" ] || return 2
+	rm -f "$LUCI_TMP/djar" "$LUCI_TMP/dbody"
+	code=$(curl -sS --max-time 15 \
+		-A 'boot-watchdog/luci-health' \
+		-c "$LUCI_TMP/djar" -b "$LUCI_TMP/djar" \
+		-H "Host: $LUCI_IP" -H "Referer: http://$LUCI_IP/cgi-bin/luci/" \
+		--data-urlencode "luci_username=router" \
+		--data-urlencode "luci_password@$LUCI_SECRET" \
+		-o "$LUCI_TMP/dbody" -w '%{http_code}' \
+		"http://127.0.0.1:8080/cgi-bin/luci/" 2>/dev/null 8>&-)
+	if [ "$code" = "302" ] && grep -q 'sysauth_sso' "$LUCI_TMP/djar"; then
+		sid=$(awk '$6=="sysauth_sso"{print $7}' "$LUCI_TMP/djar" 2>/dev/null | tail -n 1)
+		[ -n "$sid" ] && ubus call session destroy "{\"ubus_rpc_session\":\"$sid\"}" >/dev/null 2>&1 8>&-
+		rm -f "$LUCI_TMP/djar" "$LUCI_TMP/dbody"
+		return 0
+	fi
+	rm -f "$LUCI_TMP/djar" "$LUCI_TMP/dbody"
+	return 1
+}
+
+# 直接调用 rpcd 的 session 登录，区分“口令失效”和“session 服务故障”。
+luci_ubus_login_test() {
+	local pw out rc sid
+	[ -r "$LUCI_SECRET" ] || return 2
+	pw=$(cat "$LUCI_SECRET" 2>/dev/null)
+	[ -n "$pw" ] || return 3
+	pw=$(printf '%s' "$pw" | sed 's/\\/\\\\/g; s/"/\\"/g')
+	out=$(ubus call session login "{\"username\":\"root\",\"password\":\"$pw\"}" 2>&1 8>&-); rc=$?
+	unset pw
+	if [ "$rc" = 0 ] && printf '%s' "$out" | grep -q 'ubus_rpc_session'; then
+		sid=$(printf '%s' "$out" | jsonfilter -e '@.ubus_rpc_session' 2>/dev/null)
+		[ -n "$sid" ] && ubus call session destroy "{\"ubus_rpc_session\":\"$sid\"}" >/dev/null 2>&1 8>&-
+		return 0
+	fi
+	printf '%s' "$out" | grep -q 'Permission denied' && return 3
+	return 1
+}
+
+luci_repair() {
+	local rc
+	log "LuCI 登录自检连续失败，开始分层修复"
+	luci_ubus_login_test; rc=$?
+	if [ "$rc" = 3 ]; then
+		login_secret_bad=1
+		login_secret_mtime=$(stat -c %Y "$LUCI_SECRET" 2>/dev/null || echo 0)
+		log "root 口令与该文件不一致，跳过 Web 服务重启；更新 $LUCI_SECRET 后自动恢复"
+		return
+	fi
+	[ "$rc" = 2 ] && return
+	if [ "$rc" != 0 ]; then
+		log "session 服务登录测试失败，重启 rpcd"
+		timeout 30 /etc/init.d/rpcd restart >/dev/null 2>&1 8>&-
+		sleep 2
+		luci_login_test && return
+		log "rpcd 重启后登录仍失败，下周期继续"
+		return
+	fi
+	if luci_direct_test; then
+		log "直连 uhttpd 登录正常，nginx 入口失败，重启 nginx"
+		timeout 30 /etc/init.d/nginx restart >/dev/null 2>&1 8>&-
+		sleep 2
+		luci_login_test && return
+		log "nginx 重启后登录仍失败，下周期继续"
+		return
+	fi
+	log "直连 uhttpd 登录失败，重启 uhttpd"
+	timeout 30 /etc/init.d/uhttpd restart >/dev/null 2>&1 8>&-
+	sleep 2
+	if luci_direct_test; then
+		if luci_login_test; then return; fi
+		log "uhttpd 直连已恢复，但 nginx 入口仍失败，重启 nginx"
+		timeout 30 /etc/init.d/nginx restart >/dev/null 2>&1 8>&-
+		sleep 2
+		luci_login_test && return
+	fi
+	log "uhttpd 重启后仍失败，重启 rpcd 做最后兜底"
+	timeout 30 /etc/init.d/rpcd restart >/dev/null 2>&1 8>&-
+	sleep 3
+	luci_login_test && return
+	log "LuCI 登录链路修复失败，下周期继续"
+}
+
 # 等编排器把面板带起来再开始修复，避免抢时序
 i=0
 while [ ! -f "$STATE/panels-done" ] && [ "$i" -lt 360 ]; do
@@ -71,7 +243,13 @@ while [ ! -f "$STATE/panels-done" ] && [ "$i" -lt 360 ]; do
 done
 
 log "守护狗启动（panels-done=$([ -f "$STATE/panels-done" ] && echo yes || echo no)）"
-wifi_f=0
+login_loop=0
+login_f=0
+login_secret_bad=0
+login_nosecret=0
+rpcd_f=0
+uhttpd_f=0
+nginx_f=0
 f10=0
 f86=0
 cf_f=0
@@ -87,14 +265,42 @@ nexa_f=0
 while :; do
 	sleep 30 8>&-
 
-	if wifi_ok; then
-		wifi_f=0
+	if pgrep -f '/usr/bin/wifi-channel-repair.sh' >/dev/null 2>&1; then
+		: # 一键优化正在重载无线，跳过本周期，避免抢配置
 	else
-		wifi_f=$((wifi_f + 1))
-		if [ "$wifi_f" -ge 2 ]; then
-			log "WiFi 掉线，执行 wifi up"
-			timeout 60 wifi up >/dev/null 2>&1 8>&-
-			wifi_f=0
+		wifi_check_one wifi0 ath0 6
+		wifi_check_one wifi1 ath1 36
+		wifi_check_one wifi2 ath2 149
+	fi
+
+	if pidof rpcd >/dev/null 2>&1; then
+		rpcd_f=0
+	else
+		rpcd_f=$((rpcd_f + 1))
+		if [ "$rpcd_f" -ge 2 ]; then
+			log "rpcd 未运行，启动"
+			timeout 30 /etc/init.d/rpcd start >/dev/null 2>&1 8>&-
+			rpcd_f=0
+		fi
+	fi
+	if pidof uhttpd >/dev/null 2>&1; then
+		uhttpd_f=0
+	else
+		uhttpd_f=$((uhttpd_f + 1))
+		if [ "$uhttpd_f" -ge 2 ]; then
+			log "uhttpd 未运行，启动"
+			timeout 30 /etc/init.d/uhttpd start >/dev/null 2>&1 8>&-
+			uhttpd_f=0
+		fi
+	fi
+	if pid_running 'nginx.*-c /etc/nginx/nginx.conf'; then
+		nginx_f=0
+	else
+		nginx_f=$((nginx_f + 1))
+		if [ "$nginx_f" -ge 2 ]; then
+			log "主 nginx 未运行，启动"
+			timeout 30 /etc/init.d/nginx start >/dev/null 2>&1 8>&-
+			nginx_f=0
 		fi
 	fi
 
@@ -262,6 +468,45 @@ while :; do
 			log "智能分流面板 :3037 未监听，启动"
 			timeout 30 /etc/init.d/smart-proxy start >/dev/null 2>&1 8>&-
 			smart_f=0
+		fi
+	fi
+
+	# LuCI 登录自检：每 2 个周期（约 60 秒）真实提交一次登录表单并销毁会话；
+	# 连续失败 2 次后才进入分层修复，避免瞬时抖动重启健康服务。
+	if [ -r "$LUCI_SECRET" ]; then
+		if [ "$login_nosecret" = "1" ]; then
+			log "$LUCI_SECRET 已恢复，继续登录自检"
+			login_nosecret=0
+		fi
+		if [ "$login_secret_bad" = "1" ]; then
+			m=$(stat -c %Y "$LUCI_SECRET" 2>/dev/null || echo 0)
+			if [ "$m" != "$login_secret_mtime" ]; then
+				login_secret_bad=0
+				log "$LUCI_SECRET 已更新，恢复登录自检"
+			fi
+		fi
+		if [ "$login_secret_bad" != "1" ]; then
+			login_loop=$((login_loop + 1))
+			if [ "$login_loop" -ge "$LUCI_TEST_EVERY" ]; then
+				login_loop=0
+				if luci_login_test; then
+					[ "$login_f" -gt 0 ] && log "LuCI 登录自检恢复正常"
+					login_f=0
+				else
+					login_f=$((login_f + 1))
+					if [ "$login_f" -eq 1 ]; then
+						log "LuCI 登录自检失败（1/2）"
+					elif [ "$login_f" -ge 2 ]; then
+						luci_repair
+						login_f=0
+					fi
+				fi
+			fi
+		fi
+	else
+		if [ "$login_nosecret" = "0" ]; then
+			log "缺少 $LUCI_SECRET，跳过 LuCI 登录自检"
+			login_nosecret=1
 		fi
 	fi
 done

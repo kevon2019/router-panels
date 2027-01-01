@@ -41,17 +41,25 @@ loads() { cut -d' ' -f1-3 /proc/loadavg 2>/dev/null; }
 boot_epoch() { awk '/^btime/{print $2}' /proc/stat 2>/dev/null; }
 
 top_rss() {
-	local p pid rss cmd
-	for p in /proc/[0-9]*; do
-		[ -r "$p/status" ] || continue
-		rss=$(awk '/^VmRSS:/{print $2}' "$p/status" 2>/dev/null)
+	# DSH local patch (2026-12-31): this ran once every 10s and forked
+	# awk+tr+cut for every PID (~1000 forks per sample).  Under memory
+	# pressure those forks become I/O-bound and inflate load to 20-40.
+	# One awk pass over /proc/*/status + cmdline for the Top 6 only.
+	awk '
+	FNR == 1 {
+		if (p != "" && rss != "") print rss " " p
+		p = ""; rss = ""
+		n = split(FILENAME, a, "/"); p = a[n-1]
+	}
+	/^VmRSS:/ { rss = $2 }
+	END { if (p != "" && rss != "") print rss " " p }
+	' /proc/[0-9]*/status 2>/dev/null |
+	sort -nr | head -6 |
+	while read -r rss pid; do
 		[ -n "$rss" ] || continue
-		pid=${p#/proc/}
-		[ -r "$p/cmdline" ] || continue
-		cmd=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null | cut -c1-70) || continue
-		[ -n "$cmd" ] || continue
-		echo "$rss ${pid} ${cmd}"
-	done | sort -nr | head -6 | tr '\n' ';'
+		cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | cut -c1-70)
+		[ -n "$cmd" ] && printf '%s %s %s\n' "$rss" "$pid" "$cmd"
+	done | tr '\n' ';'
 }
 
 # DSH Web 无响应自动重启配置

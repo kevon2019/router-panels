@@ -179,6 +179,85 @@
 	</fieldset>
 
 	<fieldset class="cbi-section">
+		<legend><%:一键设置路由器账号密码登录%></legend>
+		<div class="cbi-map-descr" style="line-height:1.7">
+			将当前 CF 隧道列表（17 个）中的服务登录同步为路由器 <code>root</code> 账号密码：
+			File Browser、Portainer、NexaDesk、v6-panel/Tailscale、DSH Basic、Trae、OpenBox、智能分流、隐私/守护、Samba、testsj。
+			<br><code>x55</code>（模组自身仍保留原登录）以及以后新增的无内置改密规则服务，会自动加一层路由器 Basic 认证；新增服务后再点一次本按钮即可纳入。
+			<br><strong>说明：</strong>本按钮不修改 Cloudflare Access；当前 17 个隧道域名均无 Access。密码只用于本次同步，不写入配置。
+		</div>
+		<div class="cbi-value">
+			<label class="cbi-value-title" for="cf-router-pw">当前路由器 root 密码</label>
+			<div class="cbi-value-field">
+				<input type="password" id="cf-router-pw" class="cbi-input-text" style="width:260px" autocomplete="off" />
+				<button class="cbi-button cbi-button-apply" type="button" id="btn-router-sync" onclick="cfRouterAuthSync()">一键同步 17 项及新增服务</button>
+			</div>
+		</div>
+		<div id="cf-router-auth-msg" style="margin-top:.5em"></div>
+		<pre id="cf-router-auth-log" style="display:none;max-height:20em;overflow:auto;font-size:12px;line-height:1.4;background:#f6f8fa;padding:.6em;border-radius:4px"></pre>
+	</fieldset>
+
+	<script type="text/javascript">
+	var cfRouterAuthStarted = 0;
+	function cfRouterEsc(s) {
+		return String(s == null ? '' : s).replace(/[&<>"]/g, function(c) {
+			return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c];
+		});
+	}
+	function cfRouterAuthSync() {
+		var pwEl = document.getElementById('cf-router-pw');
+		var pw = pwEl.value;
+		var btn = document.getElementById('btn-router-sync');
+		var msg = document.getElementById('cf-router-auth-msg');
+		var log = document.getElementById('cf-router-auth-log');
+		if (!pw) { msg.innerHTML = '<span style="color:#c62828">请输入当前路由器 root 密码</span>'; return; }
+		if (!confirm('将同步当前隧道服务的应用登录和 Basic 网关，并重启 File Browser / Portainer / OpenBox / Trae 等服务，继续？')) return;
+		btn.disabled = true;
+		msg.innerHTML = '正在启动同步...';
+		log.style.display = 'none';
+		cfRouterAuthStarted = Date.now();
+		fetch(CFA2 + '?action=router_auth_sync', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: 'password=' + encodeURIComponent(pw)
+		}).then(function(r){ return r.text(); }).then(function(t){
+			var j;
+			try { j = JSON.parse(t); } catch (e) { j = { ok:false, message:'返回非 JSON', log:t }; }
+			if (j.started) { pollRouterAuth(); } else { showRouterAuth(j); }
+		}).catch(function(e){ msg.innerHTML = '<span style="color:#c62828">启动失败: ' + cfRouterEsc(e) + '</span>'; btn.disabled = false; });
+		function pollRouterAuth() {
+			if (Date.now() - cfRouterAuthStarted > 180000) {
+				showRouterAuth({ ok:false, message:'同步超时，请查看日志或稍后刷新' });
+				return;
+			}
+			fetch(CFA2 + '?action=router_auth_sync_status')
+				.then(function(r){ return r.text(); })
+				.then(function(t){
+					var j;
+					try { j = JSON.parse(t); } catch (e) { j = { ok:false, message:'返回非 JSON', log:t }; }
+					if (j.running) { setTimeout(pollRouterAuth, 1500); return; }
+					showRouterAuth(j);
+				})
+				.catch(function(e){ msg.innerHTML = '<span style="color:#c62828">查询失败: ' + cfRouterEsc(e) + '</span>'; btn.disabled = false; });
+		}
+		function showRouterAuth(j) {
+			var html = '';
+			if (j.steps && j.steps.length) {
+				for (var i = 0; i < j.steps.length; i++) {
+					html += (j.steps[i].ok ? '<span style="color:#2e7d32">✅ ' : '<span style="color:#c62828">❌ ') +
+						cfRouterEsc(j.steps[i].name) + '</span> ' + cfRouterEsc(j.steps[i].message || '') + '<br>';
+				}
+			}
+			msg.innerHTML = '<div><strong>' + (j.ok ? '✅ ' : '❌ ') + cfRouterEsc(j.message || '完成') + '</strong></div>' +
+				html + (j.backup ? '<div style="font-size:12px;color:#666">备份：' + cfRouterEsc(j.backup) + '</div>' : '');
+			if (j.log) { log.textContent = j.log; log.style.display = 'block'; }
+			btn.disabled = false;
+			pwEl.value = '';
+		}
+	}
+	</script>
+
+	<fieldset class="cbi-section">
 		<legend><%:隧道配置（可保存多套，一键切换）%></legend>
 		<table class="table">
 			<tr><th style="width:22%"><%:名称%></th><th><%:状态%></th><th><%:验证%></th><th><%:操作%></th></tr>

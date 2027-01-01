@@ -97,6 +97,9 @@ function generateMappingsContent(state) {
     lines.push('    listen 0.0.0.0:18443 ssl;');
     lines.push(`    server_name ${[m.host, ...(Array.isArray(m.aliases) ? m.aliases : [])].join(' ')};`);
     lines.push('');
+    lines.push('    auth_basic "QWRT Access Panel";');
+    lines.push('    auth_basic_user_file /etc/nginx/conf.d/htpasswd;');
+    lines.push('');
     lines.push('    ssl_certificate /etc/nginx/certs/fullchain.pem;');
     lines.push('    ssl_certificate_key /etc/nginx/certs/privkey.pem;');
     lines.push('    ssl_protocols TLSv1.2 TLSv1.3;');

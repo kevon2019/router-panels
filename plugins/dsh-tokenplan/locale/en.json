@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Token Plan subscriptions",
+    "description": "Shows subscription totals, used and remaining quota, and reset times for ten Chinese Token Plan providers, with day/week/month/year usage details from the local DSH ledger. Credentials stay in the DSH credential store and are never returned to the page."
+  }
+}

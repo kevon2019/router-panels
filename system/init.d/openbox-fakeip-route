@@ -24,6 +24,7 @@ start_service() {
 					*) ip route replace 198.19.0.0/16 via 172.19.0.2 dev openbox-tun 2>/dev/null ;;
 				esac
 			fi
+			ip rule show 2>/dev/null | grep -q "^900:.*198.18.0.0/15 lookup 2022" || ip rule add pref 900 to 198.18.0.0/15 lookup 2022 2>/dev/null
 			sleep 10
 		done
 	'

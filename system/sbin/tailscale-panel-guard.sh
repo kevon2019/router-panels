@@ -79,6 +79,36 @@ case "$ST" in
 		;;
 esac
 
+# DSH local patch (2026-12-31): a rebind under packet loss once moved the
+# home DERP from Singapore to Helsinki/Nuremberg (224ms vs 78ms), which made
+# all relayed subnet-route traffic lag badly.  Restart tailscaled when the
+# home region leaves Asia; keep a cooldown so a persistent bad assignment
+# cannot restart the service every minute.
+home_derp() {
+	/usr/sbin/tailscale status --json 2>/dev/null |
+		sed -n 's/.*"Relay":[[:space:]]*"\([^"]*\)".*/\1/p' | head -1
+}
+if [ "${ST:-}" = "Running" ]; then
+	HD=$(home_derp)
+	case "$HD" in
+		sin|tok) ;;
+		"") ;;
+		*)
+			now=$(date +%s)
+			last=$(cat "$STATE/derp-restart" 2>/dev/null || echo 0)
+			case "$last" in ''|*[!0-9]*) last=0 ;; esac
+			if [ $((now - last)) -ge 1800 ]; then
+				log "Tailscale home DERP=${HD}，偏离亚洲节点，重启 tailscaled 重新选择"
+				printf '%s\n' "$now" > "$STATE/derp-restart"
+				/etc/init.d/tailscale restart >/dev/null 2>&1
+				sleep 8
+				ST=$(ts_state)
+				log "Tailscale 重启后状态=${ST:-unknown} home DERP=$(home_derp)"
+			fi
+			;;
+	esac
+fi
+
 # Ensure the Tailscale panel's Node service.
 if ! svc_running v6-panel; then
 	log "Tailscale 管理面板 v6-panel 未运行，启动"

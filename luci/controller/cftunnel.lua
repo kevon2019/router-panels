@@ -126,6 +126,45 @@ function action_cftunnel()
 		luci.http.write(sh("/usr/bin/cf-verify-hosts.sh"))
 		return
 
+	elseif act == "router_auth_sync" then
+		local pw = (luci.http.formvalue("password") or ""):gsub("[\r\n]", "")
+		if pw == "" then
+			luci.http.prepare_content("application/json")
+			luci.http.write('{"ok":false,"message":"请输入当前路由器 root 密码"}')
+			return
+		end
+		local fh = io.open("/tmp/cf-router-auth.pw", "w")
+		if not fh then
+			luci.http.prepare_content("application/json")
+			luci.http.write('{"ok":false,"message":"无法创建临时密码文件"}')
+			return
+		end
+		fh:write(pw)
+		fh:close()
+		luci.sys.exec("chmod 600 /tmp/cf-router-auth.pw")
+		luci.sys.exec("rm -f /tmp/cf-router-auth-sync.result /tmp/cf-router-auth-sync.result.tmp /tmp/cf-router-auth-sync.done /tmp/cf-router-auth-sync.err")
+		local cmd = "( /usr/bin/cf-router-auth-sync.sh /tmp/cf-router-auth.pw > /tmp/cf-router-auth-sync.result.tmp 2>/tmp/cf-router-auth-sync.err; mv /tmp/cf-router-auth-sync.result.tmp /tmp/cf-router-auth-sync.result; touch /tmp/cf-router-auth-sync.done; rm -f /tmp/cf-router-auth.pw ) >/dev/null 2>&1 &"
+		luci.sys.exec(cmd)
+		luci.http.prepare_content("application/json")
+		luci.http.write('{"ok":true,"started":true,"message":"已开始同步"}')
+		return
+
+	elseif act == "router_auth_sync_status" then
+		local out
+		if fs.access("/tmp/cf-router-auth-sync.done") then
+			out = sh("cat /tmp/cf-router-auth-sync.result 2>/dev/null")
+			if out == "" then
+				local err = sh("tail -c 800 /tmp/cf-router-auth-sync.err 2>/dev/null")
+				err = err:gsub("\\", "\\\\"):gsub("\"", "\\\""):gsub("\n", "\\n"):gsub("\r", "")
+				out = "{\"ok\":false,\"message\":\"同步脚本没有返回结果\",\"log\":\"" .. err .. "\"}"
+			end
+		else
+			out = "{\"running\":true}"
+		end
+		luci.http.prepare_content("application/json")
+		luci.http.write(out)
+		return
+
 	end
 
 	luci.http.redirect(luci.dispatcher.build_url("admin/services/cftunnel"))

@@ -5,6 +5,10 @@ USE_PROCD=1
 PROG=/usr/bin/quickfile
 
 start_service() {
+	# /tmp 是 tmpfs，重启后套接字目录会消失；缺目录时 quickfile 无法绑定
+	# /tmp/run/quickfile/quickfile.sock，nginx 会返回 502。
+	mkdir -p /tmp/run/quickfile
+
 	procd_open_instance quickfile
 	procd_set_param command $PROG
 	procd_append_param command -dir /

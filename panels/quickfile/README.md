@@ -71,3 +71,5 @@ Cloudflare Tunnel（如使用）：`quickfile.example.com -> http://127.0.0.1:80
 - quickfile 以 `-dir /` 运行（见 `system/init.d/quickfile`），即拥有整机文件系统权限；
   建议按需改小目录，并保持 LuCI 登录口令强度。
 - 该面板的 LuCI 页面是一个 iframe，页面本身在 LuCI 内；快速文件管理后端在 unix socket。
+- 启动脚本会先创建 `/tmp/run/quickfile`；缺少该目录时 quickfile 无法绑定
+  `/tmp/run/quickfile/quickfile.sock`，nginx 会返回 502（2026-12-29 已在实机修复）。

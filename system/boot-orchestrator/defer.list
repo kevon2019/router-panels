@@ -1,4 +1,5 @@
-uhttpd 3 30
+quickfile 2 20
+filebrowser 2 20
 ttyd 3 20
 dockerd 15 120
 istore 3 30
@@ -21,7 +22,7 @@ pppoe-relay 3 20
 vmease 4 20
 autocore 2 15
 blockd 3 20
-samba 6 40
+samba4 6 40
 wsdd2 2 15
 usbmuxd 3 20
 homebox 4 20

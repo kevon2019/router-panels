@@ -52,7 +52,23 @@ svc_running() { ubus call service list "{\"name\":\"$1\"}" 2>/dev/null | grep -q
 port_listen() { netstat -tln 2>/dev/null | grep -q ":$1 "; }
 pid_running() { pgrep -f "$1" >/dev/null 2>&1; }
 wan_ip() { ip -4 -o addr show "pppoe-$1" 2>/dev/null | grep -q 'inet '; }
-wifi_ok() { pgrep -f hostapd >/dev/null 2>&1 && [ "$(iw dev 2>/dev/null | grep -c 'ssid')" -ge 1 ]; }
+wifi_ssids() { iw dev 2>/dev/null | grep -c 'ssid'; }
+wifi_expected_ap() {
+	local n=0 iface
+	for iface in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.]*\)=wifi-iface$/\1/p'); do
+		[ "$(uci -q get "wireless.$iface.mode")" = "ap" ] || continue
+		[ "$(uci -q get "wireless.$iface.disabled")" = "1" ] && continue
+		n=$((n + 1))
+	done
+	echo "$n"
+}
+wifi_ok() {
+	local expected current
+	expected=$(wifi_expected_ap)
+	[ "$expected" -le 0 ] && return 0
+	current=$(wifi_ssids)
+	[ "$current" -ge "$expected" ]
+}
 mwan_online() { mwan3 status 2>/dev/null | grep -q " $1 is online"; }
 cf_ready() {
 	pid_running 'cloudflared tunnel' &&
@@ -136,6 +152,13 @@ log "开机编排开始：boot_epoch=$BT  kernel=$(uname -r)"
 log "内存门槛：DEFER_MIN_MB=${DEFER_MIN_MB} SWAP_MIN_MB=${SWAP_MIN_MB} MAX_LOAD=${MAX_LOAD}"
 log "cmdline: $(cat /proc/cmdline 2>/dev/null)"
 
+# 管理入口优先：uhttpd(:8080) 与 nginx(:80/:443) 不依赖 WAN/WiFi，
+# 正常情况下已由 S50/S60 启动；这里兜底，避免 S* 链接被重装或主题覆盖后
+# 拖到阶段 7 才恢复，导致重启后数分钟打不开 LuCI。
+for svc in uhttpd nginx; do
+	svc_running "$svc" || try_start "$svc" 20
+done
+
 CORE_DONE="$STATE/core-done"
 PANELS_DONE="$STATE/panels-done"
 
@@ -147,19 +170,35 @@ if [ ! -f "$CORE_DONE" ]; then
 	# ---------- 1. WiFi ----------
 	log "---------- 阶段 1/6：WiFi ----------"
 	i=0
+	partial=0
+	partial_logged=0
 	while [ "$i" -lt 60 ]; do
 		wifi_ok && break
-		if [ "$i" -eq 10 ]; then
-			log "  WiFi 未就绪，执行 wifi up"
+		cur=$(wifi_ssids)
+		exp=$(wifi_expected_ap)
+		if [ "$cur" -gt 0 ]; then
+			partial=$((partial + 1))
+			if [ "$partial" -ge 15 ]; then
+				log "  [WARN] WiFi 仅 $cur/$exp 个 SSID 就绪，已等待 30s，继续后续阶段"
+				break
+			fi
+			if [ "$i" -eq 10 ] && [ "$partial_logged" -eq 0 ]; then
+				log "  WiFi 部分就绪：$cur/$exp 个 SSID，继续等待剩余射频"
+				partial_logged=1
+			fi
+		elif [ "$i" -eq 10 ]; then
+			log "  WiFi 尚无 SSID（0/$exp），执行 wifi up"
 			timeout 60 wifi up >/dev/null 2>&1
 		fi
 		sleep 2 9>&-
 		i=$((i + 1))
 	done
+	cur=$(wifi_ssids)
+	exp=$(wifi_expected_ap)
 	if wifi_ok; then
-		log "  [OK] WiFi 就绪：$(iw dev 2>/dev/null | grep -c 'ssid') 个射频"
+		log "  [OK] WiFi 就绪：$cur/$exp 个 SSID"
 	else
-		log "  [WARN] WiFi 仍未就绪，继续后续阶段"
+		log "  [WARN] WiFi 仅 $cur/$exp 个 SSID 就绪，继续后续阶段"
 	fi
 
 	# ---------- 2. WAN 拨号 ----------

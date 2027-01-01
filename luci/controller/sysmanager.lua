@@ -171,7 +171,7 @@ function show()
 	d.apps = {
 		{ name="Open-Box 面板", svc="openbox-panel", url="http://192.168.1.254:3036/", note="代理管理面板" },
 		{ name="Open-Box 内核", svc="openbox", url="", note="sing-box 内核 + 守护" },
-		{ name="CF隧道管理面板", svc="cloudflared", url="https://luci.example.com", note="公网入口" },
+		{ name="CF隧道管理面板", svc="cloudflared", url="/cgi-bin/luci/admin/services/cftunnel", note="隧道与入口管理" },
 		{ name="DSH Web 面板", svc="dsh-web", url=readfile("/var/run/dsh-web.url"), note="AI 工作台" },
 		{ name="Portainer容器管理面板", svc="dockerd", url="http://192.168.1.254:9000/", note="容器管理" },
 		{ name="iStore 应用商店", svc="tasks", url="/cgi-bin/luci/admin/store/pages", note="软件中心" },
@@ -179,16 +179,17 @@ function show()
 		{ name="时序内存守护狗管理面板", svc="memory-guard", url="http://192.168.1.254/guard/", port="80", note="内存/开机时序/守护狗" },
 		{ name="拦截控制面板", svc="privacy-panel", url="http://192.168.1.254/privacy/", port="80", note="广告/隐私拦截" },
 		{ name="智能分流控制面板", svc="smart-proxy", url="http://192.168.1.254:3037/", port="3037", note="智能分流/应用库" },
+		{ name="智能网络管控面板", url="/cgi-bin/luci/admin/network/netcenter", note="智能优化/负载均衡/WiFi/QoS/智能分流", panel_only=true },
 		{ name="Trae AI工作台", svc="ai-panel", url="http://192.168.1.254:7865/", port="7865", note="轻量 AI 工作台" },
 		{ name="Tailscale/v6 管理面板", svc="v6-panel", url="http://192.168.1.254:18444/", port="18444", note="外网访问/CF 映射" },
 	}
 	for _, a in ipairs(d.apps) do
-		a.running = run[a.svc] and true or false
-		a.enabled = has_rc_link(a.svc)
+		a.running = (a.svc and run[a.svc]) and true or false
+		a.enabled = (a.svc and has_rc_link(a.svc)) and true or false
 		a.port = a.port or a.url:match("192%.168%.111%.254:(%d+)") or a.url:match(":(%d+)/")
 		a.port_open = a.port and ports[a.port] or nil
 	end
-	for _, a in ipairs(d.apps) do if ondemand[a.svc] then a.running = true end end
+	for _, a in ipairs(d.apps) do if a.svc and ondemand[a.svc] then a.running = true end end
 
 	local q = (luci.http.formvalue("q") or ""):lower()
 	d.q = q

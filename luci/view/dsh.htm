@@ -8,26 +8,132 @@
 		if g then url = g:read("*l") or ""; g:close() end
 	end
 
-	-- 通过公网 LuCI 域名打开本页时，iframe / 链接必须指向公网 DSH 域名，
+	-- 通过公网/HTTPS 打开本页时，iframe / 链接必须指向公网 DSH 域名，
 	-- 否则内网地址 192.168.1.254 在外部网络不可达。
 	local host = luci.http.getenv("HTTP_HOST") or ""
-	if host == "luci.example.com" or host:match("^luci%.example%.com:") then
+	local proto = (luci.http.getenv("HTTP_X_FORWARDED_PROTO") or ""):lower()
+	local https = (luci.http.getenv("HTTPS") or ""):lower()
+	local usePublic = host:match("example%.com$") or host:match("example%.com:")
+		or https == "on" or proto == "https"
+	if usePublic then
 		local token = url:match("token=([^&]+)")
 		if token then
 			url = "https://dsh-tp.example.com/?token=" .. token
 		end
 	end
+
+	local disp = require "luci.dispatcher"
+	local act = disp.build_url("admin/services/dsh/action")
 %>
 <h2 name="content">DeepSeek Harness</h2>
+
+<div class="cbi-section">
+	<div class="cbi-map-descr">
+		配置热重载使用 DSH 的 HMR 机制（只让插件重新读取 profile 配置，不杀进程、不重启路由器）；
+		一键热重启只重启 DSH 服务（约 1–2 分钟），路由器网络和 Wi-Fi 不受影响。
+	</div>
+	<div style="padding:8px 0">
+		<button class="cbi-button cbi-button-apply" type="button" onclick="dshReload()">重新加载配置（热重载）</button>
+		<button class="cbi-button cbi-button-reset" type="button" onclick="dshRestart()">一键热重启 DSH</button>
+		<button class="cbi-button cbi-button-action" type="button" onclick="dshRefreshModels()">一键刷新 / 拉取 / 修复模型配置</button>
+		<button class="cbi-button" type="button" onclick="dshStatus()">刷新状态</button>
+		<span id="dsh-msg" style="margin-left:8px"></span>
+	</div>
+	<div style="font-size:12px;color:#666" id="dsh-state">状态：读取中…</div>
+	<div style="font-size:12px;color:#666;white-space:pre-line;margin-top:4px" id="dsh-refresh-out"></div>
+</div>
+
 <% if url == "" then %>
 	<div class="cbi-section">
 		<p>DSH Web 尚未就绪（服务启动约需 1~2 分钟）。</p>
-		<p>可在 SSH 中执行 <code>/etc/init.d/dsh-web restart</code> 后刷新本页。</p>
+		<p>可点击上方“一键热重启 DSH”，完成后本页会自动刷新；或刷新本页查看最新入口。</p>
 	</div>
 <% else %>
 	<div class="cbi-section">
 		<p>本机入口：<a href="<%=url%>" target="_blank" rel="noopener"><%=url%></a></p>
-		<iframe src="<%=url%>" style="width:100%;height:calc(100vh - 190px);min-height:600px;border:1px solid #ccc;border-radius:4px;background:#fff"></iframe>
+		<iframe id="dsh-frame" src="<%=url%>" style="width:100%;height:calc(100vh - 260px);min-height:600px;border:1px solid #ccc;border-radius:4px;background:#fff"></iframe>
 	</div>
 <% end %>
+
+<script type="text/javascript">
+(function(){
+	var ACT = '<%=act%>';
+	function $(id){ return document.getElementById(id); }
+	function msg(txt, color){
+		var el = $('dsh-msg'); el.textContent = txt || ''; el.style.color = color || '#555';
+	}
+	function post(params){
+		return fetch(ACT, {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
+			body: new URLSearchParams(params).toString()}).then(function(r){ return r.json(); });
+	}
+	function showStatus(s){
+		if(!s || !s.ok){ $('dsh-state').textContent = '状态：读取失败'; return; }
+		$('dsh-state').textContent = '状态：' + (s.ready ? '已就绪' : (s.running ? '启动中' : '未运行')) +
+			(s.pid ? '　PID ' + s.pid : '') + (s.url ? '' : '　（URL 尚未生成）');
+	}
+	function dshStatus(){
+		return fetch(ACT + '?action=status').then(function(r){ return r.json(); }).then(function(s){
+			showStatus(s); return s;
+		}).catch(function(e){ msg('状态读取失败: ' + e, '#c62828'); });
+	}
+	function dshReload(){
+		msg('正在触发 HMR 热重载…', '#555');
+		post({action:'reload'}).then(function(r){
+			if(!r.ok){ msg('热重载失败：' + (r.error || r.message || r.rc), '#c62828'); return; }
+			msg('已触发热重载，页面将在 3 秒后刷新', '#2e7d32');
+			setTimeout(function(){ location.reload(); }, 3000);
+		}).catch(function(e){ msg('请求失败: ' + e, '#c62828'); });
+	}
+	function dshRestart(){
+		if(!confirm('只重启 DSH 服务（不会重启路由器/Wi-Fi），约需 1–2 分钟。确定继续？')) return;
+		fetch(ACT + '?action=status').then(function(r){ return r.json(); }).then(function(old){
+			var oldPid = old.pid || '';
+			post({action:'restart'}).then(function(r){
+				if(!r.ok){ msg('重启请求失败', '#c62828'); return; }
+				msg('已开始重启 DSH…', '#555');
+				var t0 = Date.now();
+				var timer = setInterval(function(){
+					var elapsed = Math.round((Date.now() - t0) / 1000);
+					if(elapsed > 180){
+						clearInterval(timer);
+						msg('重启超时（180 秒），请手动刷新本页', '#c62828');
+						return;
+					}
+					fetch(ACT + '?action=status').then(function(r){ return r.json(); }).then(function(s){
+						showStatus(s);
+						if(s.ok && s.ready && s.pid && s.pid !== oldPid){
+							clearInterval(timer);
+							msg('DSH 已重启，正在刷新页面…', '#2e7d32');
+							location.reload();
+						} else {
+							msg('重启中… ' + elapsed + ' 秒', '#555');
+						}
+					}).catch(function(){ msg('重启中… ' + elapsed + ' 秒', '#555'); });
+				}, 2000);
+			}).catch(function(e){ msg('重启请求失败: ' + e, '#c62828'); });
+		}).catch(function(e){ msg('状态读取失败: ' + e, '#c62828'); });
+	}
+	function dshRefreshModels(){
+		msg('正在刷新 / 拉取 / 修复模型配置…', '#555');
+		var outEl = $('dsh-refresh-out');
+		if(outEl) outEl.textContent = '';
+		post({action:'refresh'}).then(function(r){
+			if(!r.ok){
+				msg('模型配置刷新失败：' + (r.message || r.error || '未知错误'), '#c62828');
+				if(outEl && r.detail) outEl.textContent = (r.detail || []).join('\n');
+				return;
+			}
+			msg((r.message || '模型配置已刷新') + '，约 2 秒后生效', '#2e7d32');
+			if(outEl) outEl.textContent = (r.detail || []).join('\n');
+			dshStatus();
+			setTimeout(function(){ dshStatus(); }, 2500);
+		}).catch(function(e){ msg('请求失败: ' + e, '#c62828'); });
+	}
+	window.dshStatus = dshStatus;
+	window.dshReload = dshReload;
+	window.dshRestart = dshRestart;
+	window.dshRefreshModels = dshRefreshModels;
+	dshStatus();
+})();
+</script>
 <%+footer%>

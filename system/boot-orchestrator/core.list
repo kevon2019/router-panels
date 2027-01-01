@@ -74,7 +74,10 @@ boot-enforce
 dsh-disruptive-guard
 router-restore
 router-restore-verify
+# LuCI 入口：uhttpd(:8080) + nginx(:80/:443)。nginx 必须保留 S60 链接，
+# 否则只能等阶段 7 才启动，重启后约 5 分钟无法打开 192.168.1.254。
 uhttpd
+nginx
 dsh-daily-restart
 swapfile
 

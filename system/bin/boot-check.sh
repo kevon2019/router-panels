@@ -49,6 +49,6 @@ docker ps --format '  {{.Names}} {{.Status}}' 2>/dev/null | head -3
 line
 echo "⑧ iStore"
 echo "  S49tasks: $([ -e /etc/rc.d/S49tasks ] && echo 已启用 || echo 未启用)  is-opkg: $([ -x /bin/is-opkg ] && echo 有 || echo 无)"
-rm -f /tmp/bc.jar; curl -s -c /tmp/bc.jar -o /dev/null -d "luci_username=root&luci_password=kwf10583" http://127.0.0.1/cgi-bin/luci/; echo "  商店页(登录后): $(curl -s -b /tmp/bc.jar -o /dev/null -m 10 -w "%{http_code}" http://127.0.0.1/cgi-bin/luci/admin/store/pages)"
+rm -f /tmp/bc.jar; curl -s -c /tmp/bc.jar -o /dev/null -d "luci_username=router&luci_password=CHANGE_ME" http://127.0.0.1/cgi-bin/luci/; echo "  商店页(登录后): $(curl -s -b /tmp/bc.jar -o /dev/null -m 10 -w "%{http_code}" http://127.0.0.1/cgi-bin/luci/admin/store/pages)"
 line
 echo "直连: $(curl -s -o /dev/null -m 6 -w '%{http_code}' http://www.baidu.com)"

@@ -26,16 +26,19 @@
 			<td><b><%=a.name%></b></td>
 			<td class="smmuted"><%=a.note%></td>
 			<td>
-				<% if a.running then %><span class="smok">运行中</span><% else %><span class="smno">已停止</span><% end %>
+				<% if a.panel_only then %><span class="smmuted">面板入口</span>
+				<% elseif a.running then %><span class="smok">运行中</span><% else %><span class="smno">已停止</span><% end %>
 				<% if a.port_open then %><span class="smmuted"> · 端口 <%=a.port%> ✓</span><% elseif a.port then %><span class="smmuted"> · 端口 <%=a.port%> ✗</span><% end %>
 			</td>
 			<td>
+				<% if not a.panel_only then %>
 				<form method="post" action="<%=url('admin/system/services/do')%>" style="display:inline">
 					<input type="hidden" name="token" value="<%=token%>" />
 					<input type="hidden" name="do" value="svc" /><input type="hidden" name="name" value="<%=a.svc%>" />
 					<button class="smbtn primary" name="act" value="restart">重启</button>
 					<% if a.running then %><button class="smbtn" name="act" value="stop">停止</button><% else %><button class="smbtn" name="act" value="start">启动</button><% end %>
 				</form>
+				<% end %>
 				<% if a.url and a.url ~= "" then %><a class="smbtn" href="<%=a.url%>" target="_blank" rel="noopener">打开</a><% end %>
 			</td>
 		</tr>

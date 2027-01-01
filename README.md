@@ -31,6 +31,10 @@ APK 签名公钥为 [router-panels.rsa.pub](router-panels.rsa.pub)。
 
 其他自研内容（iStore/LinkEase 修复、启动与守护等）位于 `luci/` 与 `system/`。
 
+## DSH 插件
+
+- [`plugins/dsh-tokenplan/`](plugins/dsh-tokenplan/)：DSH Token Plan 订阅/额度面板，支持国内 10 家服务商，凭据保存在 DSH 凭据库。离线验证通过；各家云账号/API Key 的线上额度尚未实测，使用前请按插件 README 在页面配置。
+
 ## 目录
 
 | 路径 | 说明 |

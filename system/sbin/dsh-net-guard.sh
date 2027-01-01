@@ -46,7 +46,8 @@ while :; do
 			log "WiFi 掉线（连续 ${wf} 次），执行 wifi up 恢复"
 			log "现场 dmesg: $(dmesg 2>/dev/null | tail -3 | tr '\n' ' ')"
 			log "最近的 DSH 危险操作: $(tail -3 /root/boot-logs/dangerous-ops.log 2>/dev/null | tr '\n' ' ')"
-			timeout 60 wifi up >/dev/null 2>&1 8>&-
+			/usr/sbin/wifi-op.sh 180 nonblock /sbin/wifi up >/dev/null 2>&1 8>&-
+			[ "$?" = "75" ] && log "已有 WiFi 维护操作在进行，跳过本轮恢复"
 			sleep 5 8>&-
 			log "恢复结果：SSID=$(iw dev 2>/dev/null | grep -c 'ssid') hostapd=$(pgrep -f hostapd >/dev/null && echo yes || echo no)"
 			wf=0

@@ -4,4 +4,4 @@ config filebrowser 'config'
 	option root_path '/'
 	option disable_exec '1'
 	option enabled '1'
-
+	option base_url '/filebrowser'
