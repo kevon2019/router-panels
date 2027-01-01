@@ -1,0 +1,845 @@
+<%+header%>
+<%
+	local disp = require "luci.dispatcher"
+	local sys  = require "luci.sys"
+	local act  = disp.build_url("admin/network/netcenter/action")
+	local self = disp.build_url("admin/network/netcenter")
+	local tab  = luci.http.formvalue("tab") or "smart"
+	if tab ~= "smart" and tab ~= "qos" and tab ~= "wifi" and tab ~= "mwan" and tab ~= "split" then tab = "smart" end
+	local function sh(cmd)
+		return (sys.exec(cmd .. " 2>&1") or ""):gsub("%s+$", "")
+	end
+	local function taburl(t)
+		return self .. "?tab=" .. t
+	end
+%>
+<style type="text/css">
+.netc-hero { border:1px solid #dfe5ec; border-radius:10px; padding:14px 16px; margin:8px 0 14px; background:#f7f9fc; }
+.netc-hero p { margin:0; color:#52606d; line-height:1.65; }
+.netc-hero p + p { margin-top:6px; font-size:12px; color:#7a5b00; }
+.netc-tabs { display:flex; flex-wrap:wrap; gap:6px; padding:6px; margin:0 0 14px; border:1px solid #dfe5ec; border-radius:10px; background:#f7f9fc; }
+.netc-tab { display:inline-block; padding:7px 14px; border-radius:7px; text-decoration:none; color:#334e68; font-weight:600; line-height:1.4; }
+.netc-tab:hover { background:#e8eef6; text-decoration:none; }
+.netc-tab.active { background:#1f6feb; color:#fff; }
+.netc-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(270px,1fr)); gap:12px; }
+.netc-grid-wide { grid-template-columns:repeat(auto-fit,minmax(360px,1fr)); }
+.netc-card { border:1px solid #dfe5ec; border-radius:10px; padding:12px 14px; background:#fff; min-width:0; }
+.netc-card h3 { margin:0 0 8px; font-size:15px; }
+.netc-link { font-size:12px; font-weight:400; margin-left:6px; }
+.netc-panel { margin:0; }
+.netc-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:4px 16px; line-height:1.9; }
+.netc-options label { display:block; }
+.netc-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:8px 0; }
+.netc-note { color:#7a5b00; line-height:1.6; font-size:12px; margin-top:6px; }
+@media (max-width: 760px) {
+	.netc-grid, .netc-grid-wide { grid-template-columns:1fr; }
+	.netc-tab { flex:1 1 auto; text-align:center; }
+}
+</style>
+<h2 name="content">智能网络管控面板</h2>
+
+<div class="cbi-map">
+	<div class="netc-hero">
+		<p>统一管理 <b>QoS 优先级</b>、<b>WiFi 信道</b>、<b>负载均衡</b>、<b>智能分流</b> 四个模块，并提供智能诊断和一键优化。</p>
+		<p>QoS 只对上传方向做优先级/可选整形，下载方向不整形；所有优化不会重启路由器。</p>
+	</div>
+
+	<div class="netc-tabs" role="tablist">
+		<a class="netc-tab <%= (tab == "smart") and "active" or "" %>" role="tab" aria-selected="<%= (tab == "smart") and "true" or "false" %>" href="<%=taburl("smart")%>">智能优化</a>
+		<a class="netc-tab <%= (tab == "qos") and "active" or "" %>" role="tab" aria-selected="<%= (tab == "qos") and "true" or "false" %>" href="<%=taburl("qos")%>">QoS 优先级</a>
+		<a class="netc-tab <%= (tab == "wifi") and "active" or "" %>" role="tab" aria-selected="<%= (tab == "wifi") and "true" or "false" %>" href="<%=taburl("wifi")%>">WiFi 信道</a>
+		<a class="netc-tab <%= (tab == "mwan") and "active" or "" %>" role="tab" aria-selected="<%= (tab == "mwan") and "true" or "false" %>" href="<%=taburl("mwan")%>">负载均衡</a>
+		<a class="netc-tab <%= (tab == "split") and "active" or "" %>" role="tab" aria-selected="<%= (tab == "split") and "true" or "false" %>" href="<%=taburl("split")%>">智能分流</a>
+	</div>
+
+<% if tab == "smart" then %>
+	<div class="netc-grid" style="margin-bottom:12px">
+		<div class="netc-card">
+			<h3>负载均衡 <a class="netc-link" href="<%=taburl("mwan")%>">打开页签</a></h3>
+			<div id="wan-body">加载中…</div>
+		</div>
+		<div class="netc-card">
+			<h3>WiFi 信道优选 <a class="netc-link" href="<%=taburl("wifi")%>">打开页签</a></h3>
+			<div id="wifi-body">加载中…</div>
+		</div>
+		<div class="netc-card">
+			<h3>智能分流 <a class="netc-link" href="<%=taburl("split")%>">打开页签</a></h3>
+			<div id="split-body">加载中…</div>
+		</div>
+		<div class="netc-card">
+			<h3>QoS 优先级 <a class="netc-link" href="<%=taburl("qos")%>">打开页签</a></h3>
+			<div id="qos-body">加载中…</div>
+		</div>
+	</div>
+
+	<div class="netc-grid netc-grid-wide">
+		<fieldset class="cbi-section netc-panel">
+			<legend>智能诊断与一键优化</legend>
+			<div class="netc-options">
+				<label><input type="checkbox" id="opt_qos" checked /> 应用 QoS 优先级（按 QoS 页签当前配置）</label>
+				<label><input type="checkbox" id="opt_bal" checked /> 刷新负载均衡（仅 balanced 策略）</label>
+				<label><input type="checkbox" id="opt_split" checked /> 检查智能分流服务</label>
+				<label><input type="checkbox" id="opt_accel" checked /> QoS 已开启整形时自动关闭硬件加速（可能降低最高吞吐）</label>
+				<label><input type="checkbox" id="opt_wifi" /> 切换 WiFi 到最优信道（短暂断网，需确认）</label>
+				<label><input type="checkbox" id="opt_wifi_width" checked /> WiFi 优化时同步把 5GHz 频宽降到 HT80（更稳，峰值速率下降）</label>
+			</div>
+			<div class="netc-note">
+				QoS 整形与 ECM/PPE 硬件加速冲突：只有关闭硬件加速，CAKE 整形才能覆盖全部流量；关闭可能降低最高转发吞吐。
+				一键优化会按勾选项执行，并在结果里校验实际效果。WiFi 频宽选项只在勾选 WiFi 优化时生效。
+			</div>
+			<div class="netc-actions">
+				<button class="cbi-button cbi-button-action" type="button" onclick="diagnose()">一键诊断（扫描 WiFi，不改配置）</button>
+				<button class="cbi-button cbi-button-apply" type="button" onclick="optimize()">一键优化</button>
+				<button class="cbi-button" type="button" onclick="loadOverview()">刷新状态</button>
+				<span id="netopt-msg" style="margin-left:8px"></span>
+			</div>
+		</fieldset>
+
+		<fieldset class="cbi-section netc-panel">
+			<legend>诊断建议</legend>
+			<div id="rec-body">加载中…</div>
+		</fieldset>
+	</div>
+
+	<fieldset class="cbi-section">
+		<legend>执行结果</legend>
+		<div id="opt-log">尚未执行。</div>
+	</fieldset>
+
+	<script type="text/javascript">
+	(function(){
+		var ACT = '<%=act%>';
+		var lastOverview = null;
+		function $(id){ return document.getElementById(id); }
+		function esc(s){
+			return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+				return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c];
+			});
+		}
+		function msg(txt, color){
+			var el = $('netopt-msg');
+			el.textContent = txt || '';
+			el.style.color = color || '#555';
+		}
+		function renderOverview(o){
+			if(!o || !o.ok) return;
+			lastOverview = o;
+			var w = o.wan || {};
+			var wh = ['<div><b>策略：</b>' + esc(w.policy || '-') + '　<b>更新：</b>' + esc(w.updated || '-') + '</div>'];
+			wh.push('<table class="table"><tr><th>接口</th><th>状态</th><th>延迟</th><th>丢包</th><th>权重</th></tr>');
+			(w.ifaces || []).forEach(function(i){
+				wh.push('<tr><td>' + esc(i.name) + '</td><td>' + (i.state === 'up' ? '<span style="color:#2e7d32">在线</span>' : '<span style="color:#c62828">' + esc(i.state || '离线') + '</span>') +
+					'</td><td>' + (i.state === 'up' ? esc(i.rtt) + ' ms' : '-') + '</td><td>' + esc(i.loss) + '%</td><td>' + esc(i.weight) + '</td></tr>');
+			});
+			wh.push('</table>');
+			$('wan-body').innerHTML = wh.join('');
+
+			var wf = o.wifi || {};
+			var fh = ['<div><b>当前：</b>'];
+			(wf.current || []).forEach(function(r){
+				fh.push(esc(r.radio) + '=' + esc(r.channel || '-') + (r.band === '1' ? ' (2.4G)' : ' (5G)') + (r.htmode ? ' / ' + esc(r.htmode) : '') + ' ');
+			});
+			fh.push('</div>');
+			if(wf.scan && wf.scan.radios){
+				fh.push('<div style="margin-top:4px"><b>最近扫描：</b>' + esc(wf.scan.updated || '') + '</div><table class="table"><tr><th>射频</th><th>当前</th><th>建议</th><th>SSID</th></tr>');
+				wf.scan.radios.forEach(function(r){
+					var diff = String(r.current) !== String(r.recommended);
+					fh.push('<tr><td>' + esc(r.radio) + '</td><td>' + esc(r.current) + '</td><td>' +
+						(diff ? '<b style="color:#b26a00">' + esc(r.recommended) + '</b>' : esc(r.recommended)) +
+						'</td><td>' + esc(r.ssid || '') + '</td></tr>');
+				});
+				fh.push('</table>');
+			} else {
+				fh.push('<div style="color:#888">暂无扫描结果，点击“一键诊断”获取建议。</div>');
+			}
+			$('wifi-body').innerHTML = fh.join('');
+
+			var sp = o.split || {};
+			var sh = [];
+			sh.push('<div><b>服务：</b>' + (sp.ok ? '<span style="color:#2e7d32">正常</span>' : '<span style="color:#c62828">不可用</span>') +
+				'　<b>引擎：</b>' + esc(sp.engine || '-') + '</div>');
+			if(sp.summary) sh.push('<div>' + esc(sp.summary) + '</div>');
+			if(sp.enabled_items !== undefined) sh.push('<div>已启用项目：' + esc(sp.enabled_items) + '，目标分组：' + esc(sp.target_groups) + '，路由规则：' + esc(sp.route_rules) + '</div>');
+			if(sp.conflicts && sp.conflicts.length) sh.push('<div style="color:#b26a00">配置冲突：' + esc(sp.conflicts.join('; ')) + '</div>');
+			if(sp.warnings && sp.warnings.length) sh.push('<div style="color:#b26a00">警告：' + esc(sp.warnings.join('; ')) + '</div>');
+			$('split-body').innerHTML = sh.join('');
+
+			var q = o.qos || {};
+			var qh = [];
+			qh.push('<div><b>状态：</b>' + (q.enabled ? '已启用' : '未启用') + '　<b>整形：</b>' + (q.shaping ? '开' : '关') +
+				'　<b>DSCP 规则：</b>' + esc(q.dscp_rules) + '</div>');
+			(q.wans || []).forEach(function(x){
+				var kind = (x.qdisc || '').match(/^qdisc\s+(\S+)/);
+				qh.push('<div style="font-size:12px">' + esc(x.name) + '：' + esc(kind ? kind[1] : '未知') +
+					(x.bandwidth ? ' / ' + esc(x.bandwidth) : '') + (x.up ? '' : '（离线）') + '</div>');
+			});
+			var a = q.accel || {};
+			qh.push('<div style="font-size:12px">硬件加速：' + (a.ecm ? '运行中' : '已关闭') + '；PPE 加速连接：' + esc((a.ppe4 || 0) + (a.ppe6 || 0)) + '</div>');
+			if(q.shaping && a.ecm) qh.push('<div style="color:#b26a00;font-size:12px">整形仅覆盖未加速流量，DSCP 优先级尝试透传到硬件。</div>');
+			$('qos-body').innerHTML = qh.join('');
+
+			var rc = o.recommendations || [];
+			$('rec-body').innerHTML = rc.length
+				? '<ul style="margin:.3em 0;padding-left:1.4em">' + rc.map(function(x){ return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>'
+				: '<div style="color:#2e7d32">未发现问题。</div>';
+		}
+		function api(url, opts){
+			return fetch(url, opts).then(function(r){
+				var ct = (r.headers.get('content-type') || '').toLowerCase();
+				if(r.status === 401 || r.status === 403){
+					var e = new Error('登录会话已失效，请刷新页面重新登录');
+					e.session = true;
+					throw e;
+				}
+				if(ct.indexOf('json') < 0){
+					return r.text().then(function(t){
+						var e2 = new Error('服务返回异常（HTTP ' + r.status + '）');
+						e2.session = (r.status === 401 || r.status === 403 || /luci_username|sysauth/.test(t));
+						if(e2.session) e2.message = '登录会话已失效，请刷新页面重新登录';
+						throw e2;
+					});
+				}
+				if(!r.ok) throw new Error('HTTP ' + r.status);
+				return r.json();
+			});
+		}
+		function errText(e){ return (e && e.message) ? e.message : String(e); }
+		function loadOverview(){
+			return api(ACT + '?action=overview').then(function(o){
+				renderOverview(o); msg('状态已刷新');
+				return o;
+			}).catch(function(e){ msg('加载状态失败: ' + errText(e), '#c62828'); });
+		}
+		function diagnose(){
+			msg('正在扫描 WiFi 并收集状态…', '#555');
+			api(ACT + '?action=diagnose').then(function(o){
+				renderOverview(o);
+				msg('诊断完成（未改动配置/信道）', '#2e7d32');
+			}).catch(function(e){ msg('诊断失败: ' + errText(e), '#c62828'); });
+		}
+		var OPT_KEY = 'netcenter-optimize-job';
+		function optStore(job){
+			try{
+				if(job) sessionStorage.setItem(OPT_KEY, job);
+				else sessionStorage.removeItem(OPT_KEY);
+			}catch(e){}
+		}
+		function optStoreGet(){
+			try{ return sessionStorage.getItem(OPT_KEY); }catch(e){ return null; }
+		}
+		function renderOptimize(o){
+			var log = ['<ul style="margin:.3em 0;padding-left:1.4em">'];
+			(o.steps || []).forEach(function(s){
+				log.push('<li style="color:' + (s.ok ? '#2e7d32' : '#c62828') + '">' +
+					(s.ok ? '✔ ' : '✖ ') + esc(s.msg) +
+					(s.output ? '<pre style="margin:.2em 0;font-size:12px;white-space:pre-wrap">' + esc(s.output) + '</pre>' : '') + '</li>');
+			});
+			if(o.state === 'running') log.push('<li style="color:#555">… 正在执行</li>');
+			log.push('</ul>');
+			if(o.state === 'error' && o.error) log.push('<div style="color:#c62828">' + esc(o.error) + '</div>');
+			if(o.ts) log.push('<div style="color:#888">' + esc(o.ts) + '</div>');
+			$('opt-log').innerHTML = log.join('');
+		}
+		function pollOptimize(job){
+			var began = Date.now();
+			function tick(){
+				if(Date.now() - began > 10 * 60 * 1000){
+					msg('优化任务长时间未完成，请稍后刷新页面查看结果', '#c62828');
+					return;
+				}
+				api(ACT + '?action=optimize_status&job=' + encodeURIComponent(job), {cache:'no-store'})
+				.then(function(o){
+					if(o.state === 'running'){
+						msg('正在执行优化…已完成 ' + ((o.steps || []).length) + ' 步', '#555');
+						renderOptimize(o);
+						setTimeout(tick, 1000);
+					} else if(o.state === 'done'){
+						optStore(null);
+						renderOptimize(o);
+						if(o.overview) renderOverview(o.overview);
+						msg('优化完成', '#2e7d32');
+					} else if(o.state === 'none'){
+						optStore(null);
+						msg('上次优化任务已结束或已过期', '#555');
+					} else {
+						optStore(null);
+						renderOptimize(o);
+						msg('优化失败: ' + (o.error || '未知错误'), '#c62828');
+					}
+				})
+				.catch(function(e){
+					if(e.session){
+						optStore(null);
+						msg(errText(e), '#c62828');
+						return;
+					}
+					// WiFi 重载或网络抖动导致的请求失败：保留任务，稍后重试
+					msg('网络暂时不可用（可能正在重载 WiFi），正在重试…', '#b26a00');
+					setTimeout(tick, 1500);
+				});
+			}
+			tick();
+		}
+		function optimize(){
+			var wifi = $('opt_wifi').checked;
+			var q = (lastOverview && lastOverview.qos) || {};
+			var needAccelOff = $('opt_qos').checked && $('opt_accel').checked && q.shaping && q.accel && q.accel.ecm;
+			if(needAccelOff && !confirm('QoS 已开启上传整形，需要关闭硬件加速才能覆盖全部流量（可能降低最高吞吐）。确定继续？')) return;
+			if(wifi && !confirm('将按扫描建议切换 WiFi 信道/频宽并重载无线（约断线 8-10 秒）。确定继续？')) return;
+			var params = {
+				action: 'optimize_start',
+				qos: $('opt_qos').checked ? '1' : '0',
+				balance: $('opt_bal').checked ? '1' : '0',
+				split: $('opt_split').checked ? '1' : '0',
+				accel: $('opt_accel').checked ? '1' : '0',
+				wifi: wifi ? '1' : '0',
+				wifi_width: $('opt_wifi_width').checked ? '1' : '0'
+			};
+			msg('正在启动优化…', '#555');
+			$('opt-log').innerHTML = '正在启动…';
+			api(ACT, {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
+				body: new URLSearchParams(params).toString()})
+			.then(function(o){
+				if(!o.ok){
+					if(o.running && o.job){
+						optStore(o.job);
+						msg('已有优化任务在执行，继续显示其结果…', '#b26a00');
+						pollOptimize(o.job);
+						return;
+					}
+					msg('优化失败: ' + (o.error || '启动失败'), '#c62828');
+					$('opt-log').innerHTML = esc(o.error || '启动失败');
+					return;
+				}
+				optStore(o.job);
+				msg('优化任务已启动，正在执行…', '#555');
+				pollOptimize(o.job);
+			})
+			.catch(function(e){ msg('优化启动失败: ' + errText(e), '#c62828'); });
+		}
+		function resumeOptimize(){
+			var saved = optStoreGet();
+			if(saved){ pollOptimize(saved); return; }
+			api(ACT + '?action=optimize_status').then(function(o){
+				if(o && o.state === 'running'){ optStore(o.job); pollOptimize(o.job); }
+			}).catch(function(){});
+		}
+		window.loadOverview = loadOverview;
+		window.diagnose = diagnose;
+		window.optimize = optimize;
+		loadOverview();
+		resumeOptimize();
+	})();
+	</script>
+
+<% elseif tab == "qos" then %>
+	<fieldset class="cbi-section">
+		<legend>QoS 优先级</legend>
+		<div class="cbi-map-descr">
+			对每个 WAN 的上传方向使用 <b>CAKE (diffserv4)</b>，通过 <b>DSCP</b> 给游戏/语音、视频、下载分级。
+			上传整形仅按各 WAN 的真实上行带宽生效；未开启整形时只做优先级和公平队列，不限制带宽。
+			下载方向不做整形，避免影响局域网 NAS 传输；端口分类作用于直接转发的局域网流量，经本机代理隧道封装后的流量可能看不到原始端口。
+		</div>
+	</fieldset>
+
+	<div class="netc-grid">
+	<fieldset class="cbi-section netc-panel">
+		<legend>启用与整形</legend>
+		<table class="table">
+			<tr>
+				<td style="width:220px"><label><input type="checkbox" id="enabled" /> 启用 QoS 优先级</label></td>
+				<td>启用后会为在线的 WAN 安装 CAKE，并为局域网流量打 DSCP 标记。</td>
+			</tr>
+			<tr>
+				<td><label><input type="checkbox" id="shaping" /> 开启上传带宽整形</label></td>
+				<td>按下方各 WAN 的“上传 Mbps”限制上传速度，用于控制上传方向排队/缓冲。请填写真实上行带宽。</td>
+			</tr>
+			<tr>
+				<td>PPPoE/链路开销（字节）</td>
+				<td><input type="text" id="overhead" style="width:80px" value="22" /> 默认 22；不确定就保持 22。</td>
+			</tr>
+		</table>
+	</fieldset>
+
+	<fieldset class="cbi-section netc-panel">
+		<legend>各 WAN 上传带宽（Mbps）</legend>
+		<table class="table">
+			<tr><th>WAN</th><th>上传 Mbps</th><th>当前 qdisc</th></tr>
+			<tr><td><b>Wan10010</b></td><td><input type="text" id="wan_Wan10010" style="width:90px" value="100" /></td><td id="qdisc_Wan10010">-</td></tr>
+			<tr><td><b>Wan10086</b></td><td><input type="text" id="wan_Wan10086" style="width:90px" value="100" /></td><td id="qdisc_Wan10086">-</td></tr>
+			<tr><td><b>Wan5G</b></td><td><input type="text" id="wan_Wan5G" style="width:90px" value="100" /></td><td id="qdisc_Wan5G">-</td></tr>
+		</table>
+		<div class="cbi-map-descr">仅在“开启上传带宽整形”时使用。填小了会压速度，填大了整形无效。</div>
+	</fieldset>
+
+	</div>
+
+	<fieldset class="cbi-section">
+		<legend>优先级类别与端口</legend>
+		<table class="table">
+			<tr><th>类别</th><th>启用</th><th>DSCP</th><th>端口规则</th></tr>
+			<tr>
+				<td>游戏/语音（最高）</td>
+				<td><input type="checkbox" id="class_high_enabled" /></td>
+				<td>EF (46)</td>
+				<td><input type="text" id="class_high_ports" style="width:100%" /></td>
+			</tr>
+			<tr>
+				<td>视频/会议</td>
+				<td><input type="checkbox" id="class_video_enabled" /></td>
+				<td>AF41 (34)</td>
+				<td><input type="text" id="class_video_ports" style="width:100%" /></td>
+			</tr>
+			<tr>
+				<td>下载/PT（最低）</td>
+				<td><input type="checkbox" id="class_bulk_enabled" /></td>
+				<td>CS1 (8)</td>
+				<td><input type="text" id="class_bulk_ports" style="width:100%" /></td>
+			</tr>
+		</table>
+		<div class="cbi-map-descr">
+			格式：<code>udp:27000-27100,3478-3481 tcp:27015</code>，端口项用逗号分隔，每个协议最多 15 项。这些规则匹配“目标端口”；对上传流量生效。
+		</div>
+	</fieldset>
+
+	<fieldset class="cbi-section">
+		<legend>客户端优先级</legend>
+		<table class="table">
+			<tr><td style="width:220px">高优先级 IP（空格或逗号分隔）</td><td><input type="text" id="high_clients" style="width:100%" /></td></tr>
+			<tr><td>低优先级 IP（空格或逗号分隔）</td><td><input type="text" id="low_clients" style="width:100%" /></td></tr>
+		</table>
+		<div class="cbi-map-descr">填局域网 IPv4，例如 <code>192.168.1.50</code>。这些主机的上传流量会整体标记为最高/最低优先级。</div>
+	</fieldset>
+
+	<div style="padding:8px 0">
+		<button class="cbi-button cbi-button-apply" type="button" onclick="applyQos()">保存并应用</button>
+		<button class="cbi-button cbi-button-reset" type="button" onclick="stopQos()">停用 QoS</button>
+		<button class="cbi-button" type="button" onclick="loadStatus()">刷新状态</button>
+		<span id="qos-msg" style="margin-left:8px"></span>
+	</div>
+
+	<fieldset class="cbi-section">
+		<legend>状态</legend>
+		<div id="qos-warn" style="color:#b26a00;line-height:1.6"></div>
+		<table class="table" style="margin-top:.5em">
+			<tr><th>WAN</th><th>设备</th><th>在线</th><th>qdisc / 带宽</th></tr>
+			<tr><td>Wan10010</td><td id="dev_Wan10010">-</td><td id="up_Wan10010">-</td><td id="bw_Wan10010">-</td></tr>
+			<tr><td>Wan10086</td><td id="dev_Wan10086">-</td><td id="up_Wan10086">-</td><td id="bw_Wan10086">-</td></tr>
+			<tr><td>Wan5G</td><td id="dev_Wan5G">-</td><td id="up_Wan5G">-</td><td id="bw_Wan5G">-</td></tr>
+		</table>
+		<div style="margin-top:.5em">
+			DSCP 规则数：<b id="dscp_rules">-</b>　
+			硬件加速（ECM）：<b id="accel_ecm">-</b>　
+			PPE 加速连接：<b id="accel_ppe">-</b>　
+			SFE 加速连接：<b id="accel_sfe">-</b>
+		</div>
+		<div style="margin-top:.8em">
+			<button class="cbi-button" type="button" onclick="setAccel(0)">关闭硬件加速（让整形覆盖全部流量）</button>
+			<button class="cbi-button" type="button" onclick="setAccel(1)">恢复硬件加速</button>
+		</div>
+		<div class="cbi-map-descr">
+			硬件加速开启时，已加速的流量绕过 Linux CAKE；DSCP 优先级由 ECM 的 DSCP 分类器尝试透传到硬件，但整形只覆盖未加速流量。
+			关闭硬件加速会短暂中断已加速的连接，并可能降低最高转发吞吐，请确认后再操作。
+			这个选择会写入配置并在重启后保持；停用 QoS 不会自动恢复硬件加速，需要用“恢复硬件加速”按钮恢复。
+		</div>
+	</fieldset>
+
+	<pre id="qos-out" style="max-height:14em;overflow:auto;font-size:12px;background:#f6f8fa;padding:.6em;border-radius:4px;display:none"></pre>
+
+	<script type="text/javascript">
+	(function(){
+		var ACT = '<%=act%>';
+		function $(id){ return document.getElementById(id); }
+		function showOut(txt){
+			var el = $('qos-out');
+			if(!txt){ el.style.display='none'; el.textContent=''; return; }
+			el.style.display='block'; el.textContent = txt;
+		}
+		function setMsg(txt, color){
+			var el = $('qos-msg');
+			el.textContent = txt || '';
+			el.style.color = color || '#2e7d32';
+		}
+		function post(params){
+			return fetch(ACT, {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
+				body: new URLSearchParams(params).toString()}).then(function(r){ return r.json(); });
+		}
+		function applyForm(data){
+			var c = data.config || {};
+			$('enabled').checked = !!c.enabled;
+			$('shaping').checked = !!c.shaping;
+			$('overhead').value = c.overhead || '22';
+			$('high_clients').value = c.high_clients || '';
+			$('low_clients').value = c.low_clients || '';
+			(data.wans || []).forEach(function(w){
+				var el = $('wan_' + w.name);
+				if(el) el.value = w.upload_mbps || '';
+				$('qdisc_' + w.name).textContent = w.qdisc || '-';
+			});
+			(data.classes ? Object.keys(data.classes) : []).forEach(function(k){
+				$('class_' + k + '_enabled').checked = !!data.classes[k].enabled;
+				$('class_' + k + '_ports').value = data.classes[k].ports || '';
+			});
+		}
+		function renderStatus (s){
+			if(!s || !s.ok){ setMsg('状态读取失败', '#c62828'); return; }
+			applyForm(s);
+			(s.wans || []).forEach(function(w){
+				$('dev_' + w.name).textContent = w.dev || '-';
+				$('up_' + w.name).textContent = w.up ? '在线' : '离线';
+				$('bw_' + w.name).textContent = w.qdisc ? (w.qdisc.replace(/^qdisc\s+/, '')) : '-';
+			});
+			$('dscp_rules').textContent = s.dscp_rules;
+			var a = s.accel || {};
+			$('accel_ecm').textContent = a.ecm ? '运行中' : '已关闭';
+			$('accel_ppe').textContent = (a.ppe4||0) + (a.ppe6 ? ' (IPv4) + ' + a.ppe6 + ' (IPv6)' : '');
+			$('accel_sfe').textContent = (a.sfe4||0) + (a.sfe6 ? ' + ' + a.sfe6 : '');
+			$('qos-warn').innerHTML = (s.warnings || []).map(function(x){ return '<div>⚠ ' + x + '</div>'; }).join('');
+		}
+		function loadStatus(){
+			return fetch(ACT + '?action=qos_status').then(function(r){ return r.json(); }).then(function(s){
+				renderStatus(s);
+				return s;
+			}).catch(function(e){ setMsg('状态读取失败: ' + e, '#c62828'); });
+		}
+		function applyQos(){
+			var params = {
+				action: 'qos_apply',
+				enabled: $('enabled').checked ? '1' : '0',
+				shaping: $('shaping').checked ? '1' : '0',
+				overhead: $('overhead').value,
+				high_clients: $('high_clients').value,
+				low_clients: $('low_clients').value
+			};
+			['Wan10010','Wan10086','Wan5G'].forEach(function(w){ params['wan_' + w] = $('wan_' + w).value; });
+			['high','video','bulk'].forEach(function(c){
+				params['class_' + c + '_enabled'] = $('class_' + c + '_enabled').checked ? '1' : '0';
+				params['class_' + c + '_ports'] = $('class_' + c + '_ports').value;
+			});
+			setMsg('正在应用…', '#555');
+			post(params).then(function(r){
+				if(!r.ok){ setMsg('应用失败：' + (r.error || ('退出码 ' + r.rc)), '#c62828'); showOut(r.output || ''); return; }
+				setMsg('已应用', '#2e7d32'); showOut(r.output || '');
+				setTimeout(loadStatus, 500);
+			}).catch(function(e){ setMsg('请求失败: ' + e, '#c62828'); });
+		}
+		function stopQos(){
+			if(!confirm('停用 QoS 并恢复 WAN 的默认 fq_codel 队列？')) return;
+			post({action:'qos_stop'}).then(function(r){
+				if(!r.ok){ setMsg('停用失败', '#c62828'); showOut(r.output || ''); return; }
+				setMsg('已停用', '#2e7d32'); showOut(r.output || '');
+				setTimeout(loadStatus, 500);
+			});
+		}
+		function setAccel(on){
+			var msg = on ? '恢复硬件加速（ECM/PPE）？' : '关闭硬件加速会短暂中断已加速的连接，并可能影响最高吞吐，确定继续？';
+			if(!confirm(msg)) return;
+			setMsg('正在切换硬件加速…', '#555');
+			post({action:'qos_accel', on: on ? '1' : '0'}).then(function(r){
+				if(!r.ok){ setMsg('切换失败', '#c62828'); showOut(r.output || ''); return; }
+				setMsg(on ? '已恢复硬件加速' : '已关闭硬件加速', '#2e7d32'); showOut(r.output || '');
+				setTimeout(loadStatus, 800);
+			});
+		}
+		window.loadStatus = loadStatus;
+		window.applyQos = applyQos;
+		window.stopQos = stopQos;
+		window.setAccel = setAccel;
+		loadStatus();
+	})();
+	</script>
+
+<% elseif tab == "wifi" then %>
+	<%
+		local state   = sh("cat /var/run/wifi-channel.json 2>/dev/null")
+		local auto_on = sh("grep -c 'wifi-channel-repair' /etc/crontabs/root 2>/dev/null")
+		local iwout   = sh("iw dev 2>/dev/null | awk '/Interface|ssid|channel/'")
+		local chan = {}
+		for _, r in ipairs({"wifi0", "wifi1", "wifi2"}) do
+			chan[r] = sh("uci get wireless." .. r .. ".channel 2>/dev/null")
+		end
+		local ssids = {
+			wifi0 = sh("uci get wireless.ath0.ssid 2>/dev/null"),
+			wifi1 = sh("uci get wireless.ath1.ssid 2>/dev/null"),
+			wifi2 = sh("uci get wireless.ath2.ssid 2>/dev/null"),
+		}
+	%>
+	<fieldset class="cbi-section">
+		<legend>WiFi 信道管理</legend>
+		<div class="cbi-map-descr">
+			自动扫描周边 AP 占用情况，为 2.4G / 5G / Game 三个射频选择最空闲信道，避免同频干扰导致断流。
+		</div>
+	</fieldset>
+
+	<fieldset class="cbi-section">
+		<legend>当前信道</legend>
+		<table class="table">
+			<tr><th>射频</th><th>SSID</th><th>频段/频宽</th><th>当前信道</th><th>手动设置</th></tr>
+			<% for _, r in ipairs({"wifi0", "wifi1", "wifi2"}) do
+				local band = sh("uci get wireless." .. r .. ".band 2>/dev/null")
+				local htmode = sh("uci get wireless." .. r .. ".htmode 2>/dev/null")
+				local bandtxt = (band == "1") and "2.4G" or "5G"
+				local cands = (band == "1") and {1,6,11} or {36,40,44,48,149,153,157,161}
+			%>
+			<tr>
+				<td><b><%=r%></b></td>
+				<td><%=ssids[r] or "-"%></td>
+				<td><%=bandtxt%><% if htmode ~= "" then %> / <%=htmode%><% end %></td>
+				<td><b><%=chan[r] or "-"%></b></td>
+				<td>
+					<form method="post" action="<%=act%>" style="display:inline">
+						<input type="hidden" name="action" value="wifi_setchannel" />
+						<input type="hidden" name="radio" value="<%=r%>" />
+						<select name="channel" style="width:80px">
+							<% for _, c in ipairs(cands) do %>
+							<option value="<%=c%>"<% if tostring(c) == tostring(chan[r]) then %> selected<% end %>><%=c%></option>
+							<% end %>
+						</select>
+						<input class="cbi-button cbi-button-apply" type="submit" value="应用" onclick="return confirm('设置信道会重载无线，WiFi 会短暂中断约 10 秒，确定？')" />
+					</form>
+				</td>
+			</tr>
+			<% end %>
+		</table>
+	</fieldset>
+
+	<fieldset class="cbi-section">
+		<legend>一键修复</legend>
+		<div style="padding:.8em 0">
+			<form method="post" action="<%=act%>" style="display:inline;margin-right:6px">
+				<input type="hidden" name="action" value="wifi_diagnose" />
+				<input class="cbi-button cbi-button-action" type="submit" value="扫描诊断（不改动）" />
+			</form>
+			<form method="post" action="<%=act%>" style="display:inline;margin-right:6px">
+				<input type="hidden" name="action" value="wifi_repair" />
+				<input class="cbi-button cbi-button-apply" type="submit" value="一键修复信道"
+				       onclick="return confirm('将扫描周边环境并为三个射频自动选择最优信道，期间 WiFi 会短暂中断约 10 秒，确定继续？')" />
+			</form>
+			<form method="post" action="<%=act%>" style="display:inline;margin-right:6px">
+				<input type="hidden" name="action" value="wifi_restartwifi" />
+				<input class="cbi-button" type="submit" value="重启 WiFi"
+				       onclick="return confirm('重启无线会断开约 10 秒，确定？')" />
+			</form>
+			<a class="cbi-button" href="<%=taburl("wifi")%>">刷新</a>
+		</div>
+		<div style="padding:.4em 0">
+			<b>定时自动巡检：</b>
+			<% if auto_on ~= "0" and auto_on ~= "" then %>
+				<span style="color:#2e7d32">已启用（每天 04:00 自动修复）</span>
+				<form method="post" action="<%=act%>" style="display:inline;margin-left:8px">
+					<input type="hidden" name="action" value="wifi_autorepair" />
+					<input type="hidden" name="on" value="0" />
+					<input class="cbi-button" type="submit" value="停用" />
+				</form>
+			<% else %>
+				<span style="color:#888">未启用</span>
+				<form method="post" action="<%=act%>" style="display:inline;margin-left:8px">
+					<input type="hidden" name="action" value="wifi_autorepair" />
+					<input type="hidden" name="on" value="1" />
+					<input class="cbi-button cbi-button-apply" type="submit" value="启用每日巡检" />
+				</form>
+			<% end %>
+		</div>
+		<div class="netc-note">5GHz 频宽从 HT160 降到 HT80 的整改，请在“智能优化”页签勾选 WiFi 优化时执行；这里的手动修复信道只调整信道。</div>
+	</fieldset>
+
+	<% if state and state ~= "" then %>
+	<fieldset class="cbi-section">
+		<legend>最近一次扫描结果</legend>
+		<pre style="max-height:16em;overflow:auto;font-size:12px;line-height:1.5;background:#f6f8fa;padding:.6em;border-radius:4px"><%=state%></pre>
+	</fieldset>
+	<% end %>
+
+	<fieldset class="cbi-section">
+		<legend>实时无线状态</legend>
+		<pre style="max-height:20em;overflow:auto;font-size:12px;line-height:1.5;background:#f6f8fa;padding:.6em;border-radius:4px"><%=iwout%></pre>
+	</fieldset>
+
+<% elseif tab == "mwan" then %>
+	<%
+		local cur_policy = sh("uci get mwan3.default_rule.use_policy 2>/dev/null")
+		local latency    = sh("cat /var/run/mwan3-latency.json 2>/dev/null")
+		local mstatus    = sh("mwan3 status 2>/dev/null")
+		local auto_on    = sh("grep -c 'wan-scheduler.sh' /etc/crontabs/root 2>/dev/null")
+		local ifaces = {}
+		local seen = {}
+		for line in mstatus:gmatch("[^\r\n]+") do
+			local n, st = line:match("interface (%S+) is (%a+)")
+			if n and not seen[n] then
+				seen[n] = true
+				ifaces[#ifaces + 1] = { name = n, status = st }
+			end
+		end
+	%>
+	<fieldset class="cbi-section">
+		<legend>双 WAN 负载均衡</legend>
+		<div class="cbi-map-descr">
+			当前策略：<b><%=cur_policy%></b>　
+			延迟自动选路：
+			<% if auto_on ~= "0" and auto_on ~= "" then %>
+				<span style="color:#2e7d32">已启用（每分钟调度）</span>
+			<% else %>
+				<span style="color:#888">未启用</span>
+			<% end %>
+		</div>
+	</fieldset>
+
+	<fieldset class="cbi-section">
+		<legend>接口状态与延迟</legend>
+		<table class="table">
+			<tr><th>接口</th><th>状态</th><th>延迟</th><th>权重</th></tr>
+			<% for _, ifc in ipairs(ifaces) do
+				local name = ifc.name
+				local st   = ifc.status
+				local w    = sh("uci get mwan3." .. name .. "_m1.weight 2>/dev/null")
+				local lat  = "-"
+				local m    = latency:match("\"name\":\"" .. name .. "\"[^}]*\"domRttMs\":(%d+)")
+					or latency:match("\"name\":\"" .. name .. "\",\"ip\":\"[^\"]*\",\"latency\":(%d+)")
+				if m then
+					local loss = latency:match("\"name\":\"" .. name .. "\"[^}]*\"lossPct\":(%d+)")
+					if tonumber(m) == 0 and tonumber(loss or "0") >= 100 then
+						lat = "超时"
+					else
+						lat = m
+						if tonumber(m) and tonumber(m) >= 999 then lat = "超时" end
+					end
+				end
+				local online = (st == "online")
+			%>
+			<tr>
+				<td><b><%=name%></b></td>
+				<td>
+					<% if online then %>
+						<span style="color:#2e7d32">● 在线</span>
+					<% else %>
+						<span style="color:#c62828">● 离线</span>
+					<% end %>
+				</td>
+				<td>
+					<% if lat == "超时" then %>
+						超时
+					<% elseif lat ~= "-" then %>
+						<%=lat%> ms
+					<% else %>
+						-
+					<% end %>
+				</td>
+				<td>
+					<form method="post" action="<%=act%>" style="display:inline">
+						<input type="hidden" name="action" value="mwan_setweight" />
+						<input type="hidden" name="iface" value="<%=name%>" />
+						<select name="weight" style="width:60px">
+							<% for k = 1, 10 do %>
+								<% if tostring(k) == tostring(w) then %>
+							<option value="<%=k%>" selected><%=k%></option>
+								<% else %>
+							<option value="<%=k%>"><%=k%></option>
+								<% end %>
+							<% end %>
+						</select>
+						<input class="cbi-button cbi-button-apply" type="submit" value="设权重" />
+					</form>
+				</td>
+			</tr>
+			<% end %>
+		</table>
+	</fieldset>
+
+	<fieldset class="cbi-section">
+		<legend>策略切换</legend>
+		<div style="padding:.8em 0">
+			<% local pols = {
+				{ "balanced", "双线负载均衡（带宽叠加）" },
+				{ "Wan10010_only", "仅 Wan10010" },
+				{ "Wan10086_only", "仅 Wan10086" }
+			} %>
+			<% for _, p in ipairs(pols) do %>
+			<form method="post" action="<%=act%>" style="display:inline;margin-right:6px">
+				<input type="hidden" name="action" value="mwan_setpolicy" />
+				<input type="hidden" name="policy" value="<%=p[1]%>" />
+				<% if p[1] == cur_policy then %>
+				<input class="cbi-button cbi-button-apply" type="submit" value="✓ <%=p[2]%>" />
+				<% else %>
+				<input class="cbi-button" type="submit" value="<%=p[2]%>" />
+				<% end %>
+			</form>
+			<% end %>
+			<form method="post" action="<%=act%>" style="display:inline;margin-right:6px">
+				<input type="hidden" name="action" value="mwan_restart" />
+				<input class="cbi-button" type="submit" value="重启 mwan3" onclick="return confirm('重启 mwan3 会重新加载策略并短暂影响新连接，确定？')" />
+			</form>
+		</div>
+	</fieldset>
+
+	<fieldset class="cbi-section">
+		<legend>按延迟自动选路</legend>
+		<div class="cbi-map-descr">
+			每分钟探测各 WAN 到国内 DNS 的延迟，延迟越低权重越高，mwan3 据此自动比例分流。
+		</div>
+		<div style="padding:.8em 0">
+			<form method="post" action="<%=act%>" style="display:inline;margin-right:6px">
+				<input type="hidden" name="action" value="mwan_autolatency" />
+				<input type="hidden" name="on" value="1" />
+				<input class="cbi-button cbi-button-apply" type="submit" value="启用自动选路" />
+			</form>
+			<form method="post" action="<%=act%>" style="display:inline;margin-right:6px">
+				<input type="hidden" name="action" value="mwan_autolatency" />
+				<input type="hidden" name="on" value="0" />
+				<input class="cbi-button" type="submit" value="停用自动选路" />
+			</form>
+			<form method="post" action="<%=act%>" style="display:inline;margin-right:6px">
+				<input type="hidden" name="action" value="mwan_probe" />
+				<input class="cbi-button cbi-button-action" type="submit" value="立即探测" />
+			</form>
+			<a class="cbi-button" href="<%=taburl("mwan")%>">刷新</a>
+		</div>
+	</fieldset>
+
+	<fieldset class="cbi-section">
+		<legend>mwan3 运行状态</legend>
+		<pre style="max-height:24em;overflow:auto;font-size:12px;line-height:1.5;background:#f6f8fa;padding:.6em;border-radius:4px"><%=mstatus%></pre>
+	</fieldset>
+
+<% elseif tab == "split" then %>
+	<%
+		local token = ""
+		local f = io.open("/var/run/splm-sso.token", "r")
+		if f then
+			token = (f:read("*l") or ""):match("^[0-9a-fA-F]+$") or ""
+			f:close()
+		end
+		local host = luci.http.getenv("HTTP_HOST") or ""
+		local hostname = host:match("^([^:]+)") or host
+		if hostname == "" then hostname = "192.168.1.254" end
+		hostname = hostname:gsub("[^%w%.:%-%[%]]", "")
+		local proto = (luci.http.getenv("HTTP_X_FORWARDED_PROTO") or ""):lower()
+		local https = (luci.http.getenv("HTTPS") or ""):lower()
+		local usePublic = hostname:match("example%.com$") or https == "on" or proto == "https"
+		local url = ""
+		if token ~= "" then
+			if usePublic then
+				url = "https://network.example.com/smartproxy/api/sso?token=" .. token
+			else
+				url = "http://" .. hostname .. ":3037/api/sso?token=" .. token
+			end
+		end
+	%>
+	<fieldset class="cbi-section">
+		<legend>智能分流控制面板</legend>
+		<div class="cbi-map-descr">
+			直接在智能网络管控面板内打开，使用当前 LuCI 登录会话自动进入，无需再次输入面板密码。
+		</div>
+	</fieldset>
+	<div class="cbi-section">
+	<% if token == "" then %>
+		<p>面板服务尚未就绪，或自动登录令牌还未生成。</p>
+		<p>可在 SSH 执行 <code>/etc/init.d/smart-proxy restart</code> 后刷新本页。</p>
+	<% else %>
+		<p>面板入口：<a href="<%=url%>" target="_blank" rel="noopener">在新标签打开</a></p>
+		<iframe src="<%=url%>" title="智能分流控制面板" style="width:100%;height:calc(100vh - 280px);min-height:600px;border:1px solid #ccc;border-radius:4px;background:#fff"></iframe>
+	<% end %>
+	</div>
+
+<% end %>
+</div>
+<%+footer%>

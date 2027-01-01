@@ -1,5 +1,6 @@
 // Offline host smoke test with a minimal fake DSH context.
 import { apply } from '../index.js';
+import { readFile } from 'node:fs/promises';
 
 process.env.DSH_HOME = '/tmp/dsh-tokenplan-test-home';
 
@@ -89,6 +90,17 @@ console.log('xiaomi configured:', xiaomi.configured, 'quota:', xiaomi.quota.tota
 const usage = await request('GET', '/api/dsh-tokenplan/usage?period=day');
 if (usage.status !== 200 || usage.json.ok !== true) throw new Error('usage failed');
 console.log('usage route:', usage.json.period, usage.json.from, usage.json.to, 'rows:', usage.json.providers.length);
+
+const reset = await request('POST', '/api/dsh-tokenplan/reset', {});
+if (reset.status !== 200 || reset.json.ok !== true) throw new Error('reset failed: ' + JSON.stringify(reset));
+const resetXiaomi = reset.json.providers.find((p) => p.id === 'xiaomi');
+if (!resetXiaomi.configured) throw new Error('reset removed credentials unexpectedly');
+if (resetXiaomi.quota !== undefined || resetXiaomi.manual !== null) throw new Error('reset did not clear quota/manual state: ' + JSON.stringify(resetXiaomi));
+if (!records.has('dsh-tokenplan/xiaomi')) throw new Error('credential record missing after reset');
+const persisted = JSON.parse(await readFile('/tmp/dsh-tokenplan-test-home/dsh-tokenplan/state.json', 'utf8'));
+if (Object.keys(persisted.manual).length !== 0 || Object.keys(persisted.snapshots).length !== 0) throw new Error('reset state not persisted');
+if (JSON.stringify(reset).includes('tp-test-key')) throw new Error('credential leaked in reset response');
+console.log('reset route: quota/manual cleared, credentials retained, state persisted empty');
 
 globalThis.fetch = originalFetch;
 for (const dispose of effects) { try { if (typeof dispose === 'function') dispose(); } catch {} }

@@ -339,6 +339,7 @@ window.__ModuleLoader__.load({
       const [usageLoading, setUsageLoading] = useState(false);
       const [usageError, setUsageError] = useState('');
       const [refreshing, setRefreshing] = useState(false);
+      const [resetting, setResetting] = useState(false);
       const [savedNote, setSavedNote] = useState('');
 
       const loadOverview = useCallback(async () => {
@@ -381,6 +382,21 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const resetStats = async () => {
+        if (typeof window !== 'undefined' && !window.confirm('确定重置额度统计吗？将清空所有服务商的额度快照和手工额度，凭据保留；本机 DSH 用量不受影响，需在使用统计插件中单独清理。')) return;
+        setResetting(true); setError(''); setSavedNote('');
+        try {
+          const data = await api('reset', { method: 'POST', body: JSON.stringify({}) });
+          setOverview(data);
+          setSavedNote('额度统计已重置');
+          setFormVersion((value) => value + 1);
+        } catch (err) {
+          setError(err.message || String(err));
+        } finally {
+          setResetting(false);
+        }
+      };
+
       const onSaved = (data, message) => {
         setOverview(data);
         setSavedNote(message || '已保存');
@@ -400,6 +416,13 @@ window.__ModuleLoader__.load({
           h('div', { className: 'tp-actions' },
             overview?.updatedAt ? h('span', { className: 'tp-muted' }, '上次刷新：' + timeText(overview.updatedAt)) : null,
             h('button', { type: 'button', className: 'tp-btn primary', disabled: refreshing || loading, onClick: refresh }, refreshing ? '刷新中…' : '立即刷新'),
+            h('button', {
+              type: 'button',
+              className: 'tp-btn danger',
+              disabled: resetting || refreshing || loading,
+              title: '清空所有服务商的额度快照和手工额度；凭据保留。本机 DSH 用量需在使用统计插件中单独清理。',
+              onClick: resetStats,
+            }, resetting ? '重置中…' : '重置额度统计'),
           ),
         ),
         error ? h('div', { className: 'tp-error-box' }, error) : null,

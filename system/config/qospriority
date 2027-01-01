@@ -1,0 +1,27 @@
+
+config qos 'main'
+	option overhead '22'
+	option shaping '0'
+	option accel_off '0'
+	option enabled '0'
+
+config wan 'Wan10010'
+	option upload_mbps '100'
+
+config wan 'Wan10086'
+	option upload_mbps '100'
+
+config wan 'Wan5G'
+	option upload_mbps '100'
+
+config class 'high'
+	option enabled '1'
+	option ports 'udp:3478-3481,16384-16403,27000-27100,4380,27015,3074,9987 tcp:27015,3074'
+
+config class 'video'
+	option enabled '1'
+	option ports 'udp:5004-5005 tcp:1935,8000-8010'
+
+config class 'bulk'
+	option enabled '1'
+	option ports 'tcp:6881-6889,51413,51414 udp:6881-6889,51413,51414'

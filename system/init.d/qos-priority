@@ -1,0 +1,16 @@
+#!/bin/sh /etc/rc.common
+# Apply the router QoS priority config after network start.
+START=99
+STOP=10
+
+start() {
+	[ -x /usr/bin/qos-priority.sh ] || return 0
+	/usr/bin/qos-priority.sh apply
+	# Persist the optional "disable hardware acceleration for full shaping" choice.
+	[ "$(uci -q get qospriority.main.accel_off)" = "1" ] && \
+		/etc/init.d/qca-nss-ecm stop >/dev/null 2>&1
+}
+
+stop() {
+	[ -x /usr/bin/qos-priority.sh ] && /usr/bin/qos-priority.sh stop
+}

@@ -29,6 +29,7 @@
 - **手工额度兜底**：任何一家都可以手工填写总量/已用/剩余；接口查询失败或无公开接口时显示手工值。
 - **本机 DSH 用量明细**：按今日/本周/本月/本年聚合 `/root/.dsh/dsh-usage/usage-ledger.json`，按服务商、模型列出输入/输出/缓存读/调用/估算费用。
 - **刷新**：后台每 300 秒轮询一次；页面提供“立即刷新”。
+- **重置额度统计**：页面提供“重置额度统计”按钮（带确认）。清空所有服务商的额度快照和手工额度，保留凭据和配置；本机 DSH 用量由「使用统计」插件单独管理，需在该插件中清理其账本。
 
 ## 首批 10 家与接口状态
 
@@ -68,6 +69,7 @@
 - `POST /api/dsh-tokenplan/refresh`：`{}` 刷新全部；`{ "providerId": "aliyun" }` 刷新一家。
 - `POST /api/dsh-tokenplan/config`：`{ "providerId": "aliyun", "credentials": {...}, "manual": {...}, "clearCredentials": false }`。凭据字段留空表示保留原值。
 - `GET /api/dsh-tokenplan/usage?period=day|week|month|year`：本机 DSH 用量明细。
+- `POST /api/dsh-tokenplan/reset`：清空所有服务商的额度快照与手工额度，保留凭据；返回重置后的总览。进行中的轮询会按 generation 丢弃，避免重置后立即写回旧结果。
 
 ## 数据来源与出处
 

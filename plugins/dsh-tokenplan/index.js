@@ -153,6 +153,7 @@ export function apply(ctx) {
   let kickoffTimer;
   let stopped = false;
   let lastFullRefreshAt = 0;
+  let stateGeneration = 0;
 
   const persist = () => {
     const snapshot = JSON.stringify(state, null, 2);
@@ -243,10 +244,12 @@ export function apply(ctx) {
       const provider = PROVIDER_BY_ID[providerId];
       if (!provider || !provider.quotaApi) return;
       await ready;
+      const generation = stateGeneration;
       const credentials = await readCredential(providerId);
       if (!credentials) return;
       try {
         const result = await queryProvider(providerId, credentials, { manual: state.manual[providerId], now: new Date() });
+        if (generation !== stateGeneration) return;
         const quota = isObject(result.quota) ? result.quota : undefined;
         if (quota) {
           const values = normalizeQuota(quota.total, quota.used, quota.remaining);
@@ -270,6 +273,7 @@ export function apply(ctx) {
           };
         }
       } catch (error) {
+        if (generation !== stateGeneration) return;
         const previous = isObject(state.snapshots[providerId]) ? state.snapshots[providerId] : {};
         state.snapshots[providerId] = {
           ...previous,
@@ -287,7 +291,9 @@ export function apply(ctx) {
 
   const pollAll = async () => {
     await ready;
+    const generation = stateGeneration;
     await mapLimit(PROVIDERS.filter((provider) => provider.quotaApi).map((provider) => provider.id), 3, pollOne);
+    if (generation !== stateGeneration) return;
     state.updatedAt = Date.now();
     await persist();
   };
@@ -363,6 +369,27 @@ export function apply(ctx) {
 
   // Protected routes follow the working DSH route pattern: auth=required plus a
   // second connection rejection check from the host connection service.
+  ctx.effect(() => registerProtectedRoute(ctx, {
+    kind: 'exact',
+    path: '/api/dsh-tokenplan/reset',
+    handler: async (req, res) => {
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'POST required' } });
+      try { await readJsonBody(req, true); } catch (error) { return sendJson(res, error.statusCode || 400, errorPayload(error)); }
+      try {
+        await ready;
+        stateGeneration += 1;
+        state.manual = {};
+        state.snapshots = {};
+        state.updatedAt = Date.now();
+        lastFullRefreshAt = 0;
+        await persist();
+        return sendJson(res, 200, await buildOverview());
+      } catch (error) {
+        return sendJson(res, 500, errorPayload(error));
+      }
+    },
+  }), 'dsh-tokenplan: reset route');
+
   ctx.effect(() => registerProtectedRoute(ctx, {
     kind: 'exact',
     path: '/api/dsh-tokenplan/overview',

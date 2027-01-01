@@ -1,5 +1,7 @@
 # 智能分流控制面板（Smart Proxy Control Panel）
 
+> 2027-01-01：自 `luci-app-netcenter` 发布后，原 LuCI 入口 `smartproxy.lua` / `smartproxy.htm` 已移除；智能分流模块统一在 **网络 → 智能网络管控面板** 中管理。本目录保留智能分流后端引擎、应用库、`/smartproxy/` 独立界面及相关服务脚本，不再单独发布 `luci-app-smart-proxy` / `luci-app-smart-proxy-apps` 两个安装包。
+
 局域网：`http://192.168.1.254:3037/`
 
 外网：`https://fenliu.example.com/`（Cloudflare Tunnel，远程托管的 `router-tunnel`）
